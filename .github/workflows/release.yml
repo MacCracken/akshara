@@ -68,8 +68,11 @@ jobs:
         # `cyrius distlib` reads [lib].modules (src/tok.cyr) from cyrius.cyml
         # and writes dist/akshara.cyr with the version header stamped from
         # VERSION. CI's drift check already proved the committed bundle is in
-        # sync; regenerating here ships freshly built bytes.
-        run: cyrius distlib
+        # sync; regenerating here ships freshly built bytes. [lib.gpt2] (src/gpt2.cyr)
+        # writes dist/akshara-gpt2.cyr the same way.
+        run: |
+          cyrius distlib
+          cyrius distlib gpt2
 
       - name: Archive
         run: |
@@ -79,6 +82,7 @@ jobs:
           # Ship the distlib bundle as a standalone, version-stamped asset —
           # consumers import it via [deps.akshara] modules = ["dist/akshara.cyr"].
           cp dist/akshara.cyr "akshara-${TAG}.cyr"
+          cp dist/akshara-gpt2.cyr "akshara-gpt2-${TAG}.cyr"
           sha256sum akshara-*.tar.gz akshara-*.cyr build/akshara > SHA256SUMS
 
       - name: Extract changelog

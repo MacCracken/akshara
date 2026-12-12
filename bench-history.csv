@@ -48,8 +48,8 @@ date,version,benchmark,time_ns
 2026-11-10T02:09:59Z,1.3.1,"gd_ld sweep 1Mi u16",4068000
 2026-11-10T02:09:59Z,1.3.1,"stream_tok sweep 1Mi u16",12785000
 2026-11-10T02:09:59Z,1.3.1,"bpe_build_spans 512 merges",14569
-2026-12-12T10:15:52Z,1.3.1,"gpt2_tok_load GPT-2 (50257 tokens, 50000 merges)",27378000
-2026-12-12T10:15:52Z,1.3.1,"gpt2_tok_encode 4KiB prose",508385
-2026-12-12T10:15:52Z,1.3.1,"gpt2_tok_encode 1MiB prose",129301000
-2026-12-12T10:15:52Z,1.3.1,"gpt2_tok_encode 64KiB one piece (a run of a)",23529000
-2026-12-12T10:15:52Z,1.3.1,"gpt2_tok_decode 1MiB prose",4888000
+2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_load GPT-2 (50257 tokens, 50000 merges)",26477000
+2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_encode 4KiB prose",498713
+2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_encode 1MiB prose",128930000
+2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_encode 64KiB one piece (a run of a)",23574000
+2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_decode 1MiB prose",4878000

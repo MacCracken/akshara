@@ -21,7 +21,7 @@ SFT/diffusion training reference) and [tarka](https://github.com/MacCracken/tark
   read path for RAM-independent large corpora
 - Checkpoint-facing tokenizer state (vocab / merges / spans) the consumer
   serializes into its own checkpoint blob
-- **A pretrained GPT-2 vocabulary** (unreleased) — load GPT-2's 50,257 tokens and
+- **A pretrained GPT-2 vocabulary** (since 1.3.2) — load GPT-2's 50,257 tokens and
   50,000 merges from `vocab.json` / `merges.txt` or GGUF metadata, and encode / decode
   with the same ids as HF's GPT-2 tokenizer. Its own bundle, `dist/akshara-gpt2.cyr`
   ([ADR 0002](docs/adr/0002-pretrained-gpt2-vocabulary.md))
@@ -33,7 +33,7 @@ SFT/diffusion training reference) and [tarka](https://github.com/MacCracken/tark
 ```toml
 [deps.akshara]
 git = "https://github.com/MacCracken/akshara"
-tag = "1.3.1"
+tag = "1.3.2"
 modules = ["dist/akshara.cyr"]
 ```
 

@@ -4,6 +4,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.2] - 2026-12-12
+
+Adds a pretrained GPT-2 vocabulary, closing
+[anukulana's request](docs/development/issues/2026-11-09-anukulana-gpt2-pretrained-vocabulary.md).
+It is additive: new functions in a new module with their own bundle. No signature, constant or
+`g_*` global changed. `dist/akshara.cyr` differs from 1.3.1 only in its version header, and every
+existing output is bit-identical to 1.1.1 on x86_64 and aarch64 (the golden digests).
+
 ### Added
 
 - **A pretrained GPT-2 vocabulary** — `src/gpt2.cyr`, bundled separately as
@@ -46,15 +54,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
     Mutation runs: all 8 injected bugs are caught — five in the encoder and splitter,
     three in the Unicode classes.
   - **Benchmarks** (`tests/gpt2.bcyr`):
-    - load GPT-2: 27.4 ms;
-    - encode 4 KiB prose: 0.51 ms;
+    - load GPT-2: 26.5 ms;
+    - encode 4 KiB prose: 0.50 ms;
     - encode 1 MiB prose: 129 ms (HF tokenizers 366 ms, tiktoken 63 ms on the same
       host and text, [benchmarks.md](docs/benchmarks.md));
     - decode 1 MiB: 4.9 ms.
   - **CI**: the doc check covers `src/gpt2.cyr`; the distlib drift check regenerates
     both bundles; the bench step runs `tests/gpt2.bcyr`; the aarch64 job runs
-    `tests/gpt2.tcyr`. `scripts/bench-history.sh` takes `BENCH=` for a bench file
-    other than `tests/akshara.bcyr`.
+    `tests/gpt2.tcyr`. The release regenerates both bundles and ships
+    `akshara-gpt2-<tag>.cyr` beside `akshara-<tag>.cyr`. `scripts/bench-history.sh` takes
+    `BENCH=` for a bench file other than `tests/akshara.bcyr`.
 
 ### Changed
 

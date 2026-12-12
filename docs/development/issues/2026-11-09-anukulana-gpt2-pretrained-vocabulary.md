@@ -1,8 +1,7 @@
 # Request: load a pretrained byte-level BPE (GPT-2's 50,257-token vocabulary), so anukulana can run text in, text out
 
-**Status:** 🟢 **BUILT, UNRELEASED (2026-12-12).** `src/gpt2.cyr` / `dist/akshara-gpt2.cyr`, in
-`CHANGELOG.md` `[Unreleased]`; it ships in the next 1.x minor, whose number the operator names. Every
-case of the suggested acceptance is met: ids equal HF's GPT-2 tokenizer (and tiktoken and
+**Status:** ✅ **RESOLVED** in akshara 1.3.2 (2026-12-12): `src/gpt2.cyr`, bundled as
+`dist/akshara-gpt2.cyr`. The suggested acceptance is met: ids equal HF's GPT-2 tokenizer (and tiktoken and
 `encoder.py`) on a committed 2,059-case fixture covering contractions, digit runs, Unicode letters,
 white-space runs and bytes that are not UTF-8. Names: `gpt2_tok_load` / `gpt2_tok_encode` /
 `gpt2_tok_decode` ([`docs/api.md`](../../api.md)).
@@ -14,8 +13,8 @@ HF route: `vocab.json` + `merges.txt` at the pinned revision. Import `dist/aksha
 declare the stdlib `unicode` leaf; `<|endoftext|>` is not parsed from text — append
 `gpt2_tok_id("<|endoftext|>", 13)` (50256) yourself.
 
-**Placement:** unpinned. As new, separate functions it is additive (a 1.x minor under ADR 0001: no
-existing output changes).
+**Placement:** 1.3.2. As new, separate functions it is additive under ADR 0001: no existing output
+changes.
 **Discovered:** 2026-11-09, by anukulana's roadmap review. anukulana's roadmap said "wire akshara (the
 GPT-2 BPE)", but akshara 1.3.1 cannot load a pretrained vocabulary.
 **Severity:** None for akshara's current consumers. It blocks anukulana's "text in, text out" item. It

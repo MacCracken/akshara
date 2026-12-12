@@ -20,58 +20,6 @@
   moved softprops/action-gh-release to v3.0.4 ahead of rosnet and tyche, which
   still pin v3.0.3, and they follow when they are next touched.
 
-## Next 1.x minor — a pretrained GPT-2 vocabulary (additive)
-
-Closes [the anukulana request](issues/2026-11-09-anukulana-gpt2-pretrained-vocabulary.md):
-load GPT-2's 50,257-token byte-level BPE and encode / decode with it, ids identical to
-HF's GPT-2 tokenizer. **Additive under ADR 0001**: a new module with its own state and
-`gpt2_tok_*` names; no frozen signature, constant, `g_*` global or existing output changes.
-Planned 2026-12-12; **all seven bites landed the same day** (`CHANGELOG.md` `[Unreleased]`); the
-version number is the operator's to name. The section stays until the cut moves it to the CHANGELOG.
-
-**Decisions** (recorded in ADR 0002 and architecture 004 as they land):
-
-- **A separate bundle profile.** `src/gpt2.cyr` builds into `dist/akshara-gpt2.cyr`
-  (`[lib.gpt2]`, the rosnet GPU-profile pattern). It needs the stdlib `unicode` leaf
-  (Unicode 17.0 general categories), which would add ~300 KB of string data to every
-  bundle; attn11, tarka, tentib and prajna keep the default bundle unchanged.
-- **Input is what callers already hold.** Token strings in GPT-2's printable byte mapping,
-  indexed by id (HF `vocab.json` in id order, or GGUF `tokenizer.ggml.tokens`), and merge
-  lines `"left right"` in rank order (`merges.txt` without its `#version` line, or GGUF
-  `tokenizer.ggml.merges`), each as a (pointer, length) pair. The loader copies what it keeps.
-- **Validation before install.** Every token decodes through the byte map; no two ids share
-  bytes; all 256 single bytes are tokens; every merge's parts and result are tokens; no pair
-  repeats; every merge is well-founded (uses only bytes and earlier merges' results). GPT-2's
-  table passes all of it (checked 2026-12-12: 50,000 merges, merge r makes id 256 + r).
-- **Stage, then commit.** Two reusable table slots: a load builds into the idle one and flips
-  only on success, so a refused load leaves the installed table intact, and repeated loads
-  stay inside twice the high-water mark (the bump allocator has no free).
-- **The encoder is OpenAI's `encoder.py`, made O(n log n).** Pieces from GPT-2's
-  pre-tokenizer pattern, scanned by hand; each piece merged lowest-rank-first with a heap,
-  ties to the leftmost position. On a well-founded table this equals `encoder.py`'s
-  all-occurrences-per-round loop (a merge only creates pairs of higher rank). Caller-provided
-  scratch (`gpt2_tok_scratch_bytes(len)`), so encode allocates nothing.
-- **Character classes.** `\p{L}` / `\p{N}` from the stdlib's Unicode 17.0 categories; `\s`
-  is the White_Space property (25 code points, identical to HF's regex engine, probed over
-  every scalar). The only differences from HF tokenizers 0.23.3 are 4,657 code points new in
-  Unicode 17.0, which HF's older tables class as "other".
-- **Bytes that are not UTF-8** are one "other" character each, as Python's `surrogateescape`
-  gives `encoder.py`; HF cannot take them, so their oracle is `encoder.py` alone.
-- **No special tokens are parsed from text** (tiktoken's `encode_ordinary`); a caller finds
-  `<|endoftext|>` with `gpt2_tok_id` and appends it.
-
-**Bites** (each ends with the full suite, golden digests unchanged, lint/fmt/doc clean):
-
-| Bite | Content | Gate |
-|---|---|---|
-| G1 | `[lib.gpt2]` profile, `src/gpt2.cyr` with the byte map and caps, `tests/gpt2.tcyr` | the map equals `bytes_to_unicode`, both directions |
-| G2 | `gpt2_tok_load` + `gpt2_tok_vocab` / `_nmerges` / `_id`, two-slot staging | every error code on a synthetic table; a refusal keeps the live table; repeated loads do not grow memory |
-| G3 | the pre-tokenizer scanner | hand cases for every alternative of the pattern, invalid UTF-8, multi-byte whitespace |
-| G4 | the heap encoder + `gpt2_tok_encode` / `gpt2_tok_scratch_bytes` | equals a verbatim `encoder.py` loop kept in the tests, on seeded random text |
-| G5 | `gpt2_tok_decode` | round trip of every encoded case; refusals write nothing |
-| G6 | the oracle fixture (`tests/oracle/gen_gpt2_fixture.py`, a disposable venv) and its gate; aarch64 CI step | every fixture case's pieces and ids equal HF's (= tiktoken = `encoder.py`) |
-| G7 | benchmark row, `docs/api.md`, ADR 0002, architecture 004, CHANGELOG, state, the issue closed | CI's gates run locally; `cyrius distlib` regenerated |
-
 ## 2.0.0 backlog — needs a semantics or surface change
 
 - **Remove the per-merge O(n) pass.** At the 64 MiB loader cap with K = 512,

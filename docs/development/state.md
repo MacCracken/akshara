@@ -5,11 +5,12 @@
 
 ## Version
 
-**Unreleased (2026-12-12)** — a pretrained GPT-2 vocabulary: `src/gpt2.cyr`, its own
-bundle `dist/akshara-gpt2.cyr`, ids equal to HF's GPT-2 tokenizer, tiktoken and
+**1.3.2** (2026-12-12) — a pretrained GPT-2 vocabulary, closing
+[anukulana's request](issues/2026-11-09-anukulana-gpt2-pretrained-vocabulary.md): `src/gpt2.cyr`,
+its own bundle `dist/akshara-gpt2.cyr`, ids equal to HF's GPT-2 tokenizer, tiktoken and
 `encoder.py` on a 2,059-case fixture ([ADR 0002](../adr/0002-pretrained-gpt2-vocabulary.md)).
-Additive: `dist/akshara.cyr` and every existing output are unchanged. Built and gated;
-**not cut** — the version number is the operator's to name.
+Additive: `dist/akshara.cyr` (apart from its version header) and every existing output are
+unchanged, on x86_64 and aarch64.
 
 **1.3.1** (2026-11-09) — hardening. `stream_tok` checks every chunk it reads
 against the installed vocabulary and fails loud on an id outside it, closing
@@ -83,7 +84,7 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
   Its sidecar `dist/akshara.deps` lists only the compile-verified stdlib leaves
   the bundle needs (`io`, emitted as an `include` at the bundle top); consumers
   declare any other leaf they use.
-- `src/gpt2.cyr` (`[lib.gpt2]`, unreleased) — the pretrained GPT-2 vocabulary: byte
+- `src/gpt2.cyr` (`[lib.gpt2]`, since 1.3.2) — the pretrained GPT-2 vocabulary: byte
   stand-ins, a validating two-slot loader, GPT-2's pre-tokenizer scanned by hand
   (Unicode 17.0 categories through the stdlib `unicode` leaf), a heap BPE in HF's merge
   order, decode. Shares no state with `tok.cyr`.

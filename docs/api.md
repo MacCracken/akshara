@@ -61,7 +61,7 @@ path needs only rosnet (`t_alloc`/`t_zero`) + stdlib.
 | `tok_emit(id)` → 0 / -1 | Emit one id's bytes: byte level through the consumer's `_putc`, BPE through `print`. **-1** (nothing emitted) for `id < 0`, `id ≥ 256` at byte level, or `id ≥ g_bpe_base + g_bpe_nmerges` under BPE. |
 | `decode_char(id)` | base id → byte value. **Unchecked**: `id` in `[0, 256)` (and `< g_bpe_base` under BPE). |
 
-## Pretrained GPT-2 vocabulary (unreleased; profile `dist/akshara-gpt2.cyr`)
+## Pretrained GPT-2 vocabulary (since 1.3.2; profile `dist/akshara-gpt2.cyr`)
 
 A separate module (`src/gpt2.cyr`) with its own state: it shares nothing with the
 `g_*` tokenizer above, and a consumer imports `dist/akshara-gpt2.cyr` alone and
