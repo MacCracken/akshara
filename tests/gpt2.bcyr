@@ -1,0 +1,144 @@
+# akshara benchmarks — the pretrained GPT-2 vocabulary (src/gpt2.cyr).
+#
+# Run as CI does: `CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr` from the repository root (it
+# reads GPT-2's vocabulary from tests/fixtures/gpt2_v1.bin). Recorded into
+# bench-history.csv with `BENCH=tests/gpt2.bcyr ./scripts/bench-history.sh`. Building the
+# token and merge arrays and the texts stays outside the timed windows.
+include "src/gpt2.cyr"
+
+var g_toks = 0;
+var g_ntok = 0;
+var g_merges = 0;
+var g_nmerge = 0;
+
+# The little-endian u32 at p.
+fn u32_at(p): i64 { return load32(p) & 4294967295; }
+
+# Point g_toks / g_merges into the fixture; returns 0, or 1 when it cannot be read.
+fn read_vocab(): i64 {
+    var lb[8];
+    var buf = file_read_whole_max("tests/fixtures/gpt2_v1.bin", 8388608, &lb);
+    if (buf == 0) { return 1; }
+    var pos = 8;
+    g_ntok = u32_at(buf + pos);
+    pos = pos + 4;
+    g_toks = alloc(16 * g_ntok);
+    var i = 0;
+    while (i < g_ntok) {
+        var l = u32_at(buf + pos);
+        store64(g_toks + i * 16, buf + pos + 4);
+        store64(g_toks + i * 16 + 8, l);
+        pos = pos + 4 + l;
+        i = i + 1;
+    }
+    g_nmerge = u32_at(buf + pos);
+    pos = pos + 4;
+    g_merges = alloc(16 * g_nmerge);
+    i = 0;
+    while (i < g_nmerge) {
+        var ml = u32_at(buf + pos);
+        store64(g_merges + i * 16, buf + pos + 4);
+        store64(g_merges + i * 16 + 8, ml);
+        pos = pos + 4 + ml;
+        i = i + 1;
+    }
+    return 0;
+}
+
+# Copy NUL-terminated s to buf + pos; returns the new end.
+fn put(buf, pos, s): i64 {
+    var n = strlen(s);
+    memcpy(buf + pos, s, n);
+    return pos + n;
+}
+
+# Fill buf[0, n) with English prose (with some punctuation, digits, an accent and a CJK
+# word), repeated; returns n.
+fn prose(buf, n): i64 {
+    var p = alloc(1024);
+    var k = 0;
+    k = put(p, k, "It was the best of times, it was the worst of times; the age of ");
+    k = put(p, k, "wisdom, the age of foolishness. In 1859 the novel's first ");
+    k = put(p, k, "readers paid 1s. a part \xe2\x80\x94 a caf\xc3\xa9 in Paris, a ");
+    k = put(p, k, "\xe6\x9d\xb1\xe4\xba\xac edition later. \"We're done,\" ");
+    k = put(p, k, "they'd say.\n    def f(x):\n        return x ** 2\n");
+    var i = 0;
+    while (i < n) {
+        var c = k;
+        if (n - i < c) { c = n - i; }
+        memcpy(buf + i, p, c);
+        i = i + c;
+    }
+    return n;
+}
+
+# gpt2_tok_load of GPT-2's 50,257 tokens and 50,000 merges.
+fn bench_load(): i64 {
+    var b = bench_new("gpt2_tok_load GPT-2 (50257 tokens, 50000 merges)");
+    var it = 0;
+    while (it < 10) {
+        bench_start(b);
+        gpt2_tok_load(g_toks, g_ntok, g_merges, g_nmerge);
+        bench_stop(b);
+        it = it + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# gpt2_tok_encode of n bytes of `fill`'s text.
+fn bench_encode(name, n, iters, single): i64 {
+    var text = alloc(n);
+    if (single == 1) { memset(text, 97, n); } else { prose(text, n); }
+    var out = alloc(8 * n);
+    var scr = alloc(gpt2_tok_scratch_bytes(n));
+    var b = bench_new(name);
+    var it = 0;
+    while (it < iters) {
+        bench_start(b);
+        gpt2_tok_encode(text, n, out, scr);
+        bench_stop(b);
+        it = it + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# gpt2_tok_decode of the ids of 1 MiB of prose.
+fn bench_decode(): i64 {
+    var n = 1048576;
+    var text = alloc(n);
+    prose(text, n);
+    var out = alloc(8 * n);
+    var scr = alloc(gpt2_tok_scratch_bytes(n));
+    var ids = gpt2_tok_encode(text, n, out, scr);
+    var back = alloc(n);
+    var b = bench_new("gpt2_tok_decode 1MiB prose");
+    var it = 0;
+    while (it < 20) {
+        bench_start(b);
+        gpt2_tok_decode(out, ids, back, n);
+        bench_stop(b);
+        it = it + 1;
+    }
+    bench_report(b);
+    return 0;
+}
+
+# Run every benchmark.
+fn main(): i64 {
+    alloc_init();
+    if (read_vocab() != 0) {
+        println("gpt2.bcyr: cannot read tests/fixtures/gpt2_v1.bin (run from the repository root)");
+        return 1;
+    }
+    bench_load();
+    bench_encode("gpt2_tok_encode 4KiB prose", 4096, 200, 0);
+    bench_encode("gpt2_tok_encode 1MiB prose", 1048576, 5, 0);
+    bench_encode("gpt2_tok_encode 64KiB one piece (a run of a)", 65536, 5, 1);
+    bench_decode();
+    return 0;
+}
+
+var exit_code = main();
+sys_exit(exit_code);

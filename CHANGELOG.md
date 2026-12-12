@@ -4,7 +4,61 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Added
+
+- **A pretrained GPT-2 vocabulary** — `src/gpt2.cyr`, bundled separately as
+  `dist/akshara-gpt2.cyr` (`[lib.gpt2]`; `cyrius distlib gpt2`). It closes
+  [anukulana's request](docs/development/issues/2026-11-09-anukulana-gpt2-pretrained-vocabulary.md).
+  `gpt2_tok_load` installs GPT-2's 50,257 tokens and 50,000 merges from the strings a
+  checkpoint ships (HF `vocab.json` + `merges.txt`, or GGUF `tokenizer.ggml.*`).
+  `gpt2_tok_encode` / `gpt2_tok_decode` give **the same ids as HF's GPT-2 tokenizer,
+  tiktoken's `encode_ordinary` and OpenAI's `encoder.py`**. The rest of the surface:
+  `gpt2_tok_scratch_bytes`, `gpt2_tok_id`, `gpt2_tok_vocab`, `gpt2_tok_nmerges` and
+  four caps ([api.md](docs/api.md)).
+  - **Additive under ADR 0001.** The module has its own state and names. No frozen
+    signature, constant, `g_*` global or output changes, and `dist/akshara.cyr` and its
+    `.deps` are byte-identical. The new bundle needs the stdlib `unicode` leaf; the
+    default one still does not ([ADR 0002](docs/adr/0002-pretrained-gpt2-vocabulary.md)).
+  - **How.** GPT-2's pre-tokenizer pattern is scanned by hand, with letters and
+    numbers from the stdlib's Unicode 17.0 categories and white space as the
+    White_Space property. Each piece is merged lowest rank first with a heap, which is
+    HF's order and equals `encoder.py`'s loop on GPT-2's table, at O(n log n)
+    ([architecture 004](docs/architecture/004-gpt2-pretrained-vocabulary.md)).
+    Encoding allocates nothing (caller scratch). A refused load leaves the installed
+    table intact, and repeated loads reuse two slots.
+  - **Checked against three external tokenizers.** `tests/fixtures/gpt2_v1.bin`
+    (1.45 MB) holds GPT-2's vocabulary at the revision anukulana pins and 2,059 cases.
+    `tests/oracle/gen_gpt2_fixture.py` writes it in a disposable venv only if
+    `encoder.py`, HF tokenizers and tiktoken agree on every case each can take. Every
+    case's pieces and ids match, on x86_64 and under qemu aarch64.
+  - **Known difference from HF tokenizers 0.23.3:** 4,657 code points new in Unicode
+    17.0, which HF's regex tables class as "other".
+  - **Tests.** `tests/gpt2.tcyr` has **163 assertions**:
+    - the byte map;
+    - every load error, slot reuse, and a refusal keeping the live table;
+    - 43 pre-tokenizer cases whose pieces come from Python's `regex`
+      (`tests/oracle/gen_split_cases.py`);
+    - the encode and decode contracts;
+    - the heap against a verbatim `encoder.py` loop on 1,500 seeded texts over six
+      random tables, plus 6,000-byte single pieces;
+    - the GPT-2 oracle.
+
+    Mutation runs: all 8 injected bugs are caught — five in the encoder and splitter,
+    three in the Unicode classes.
+  - **Benchmarks** (`tests/gpt2.bcyr`):
+    - load GPT-2: 27.4 ms;
+    - encode 4 KiB prose: 0.51 ms;
+    - encode 1 MiB prose: 129 ms (HF tokenizers 366 ms, tiktoken 63 ms on the same
+      host and text, [benchmarks.md](docs/benchmarks.md));
+    - decode 1 MiB: 4.9 ms.
+  - **CI**: the doc check covers `src/gpt2.cyr`; the distlib drift check regenerates
+    both bundles; the bench step runs `tests/gpt2.bcyr`; the aarch64 job runs
+    `tests/gpt2.tcyr`. `scripts/bench-history.sh` takes `BENCH=` for a bench file
+    other than `tests/akshara.bcyr`.
+
 ### Changed
+
+- `docs/architecture/README.md` lists notes 002 and 003, which it had been missing.
 
 - **CI: softprops/action-gh-release v3.0.3 → v3.0.4** in `release.yml`,
   pinned by commit SHA to `8a0cd651e5b2365bd640854a3fa5dfc70e4875f3` (the

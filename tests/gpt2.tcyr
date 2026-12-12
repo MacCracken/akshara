@@ -1,0 +1,843 @@
+# akshara — the pretrained GPT-2 vocabulary (src/gpt2.cyr).
+#
+# Run with bare `cyrius test` (it discovers tests/*.tcyr). Stdlib is auto-included
+# from cyrius.cyml; this module needs no rosnet and no consumer hooks.
+#
+# Groups:
+#   byte map  _g2_b2u / _g2_u2b against encoder.py's bytes_to_unicode, rebuilt here
+#             the way encoder.py builds it
+#   load      gpt2_tok_load on a small GPT-2-shaped table: every error code, a refusal
+#             keeps the installed table, repeated loads reuse their two slots
+#   split     the pre-tokenizer's pieces; the expected lengths come from Python's
+#             `regex` module running GPT-2's pattern over surrogateescape-decoded text
+#             (tests/oracle/gen_split_cases.py)
+#   encode    gpt2_tok_encode's contract on the small table
+#   decode    gpt2_tok_decode's contract on the small table; refusals write nothing
+#   heap      the heap encoder against encoder.py's merge loop (kept verbatim below) on
+#             seeded random tables and texts, and every encoding decodes back to its text
+#   oracle    GPT-2's real vocabulary (tests/fixtures/gpt2_v1.bin, written by
+#             tests/oracle/gen_gpt2_fixture.py): 2,059 cases whose pieces and ids come from
+#             encoder.py, HF tokenizers and tiktoken, which agree on every case they can take
+include "src/gpt2.cyr"
+
+# ---- byte map -------------------------------------------------------------------
+
+# encoder.py's bytes_to_unicode, step for step: the printable bytes keep their own
+# code point; every other byte, in byte order, takes the next code point from 256.
+# Writes the code point of byte b into map[b] (256 i64 slots).
+fn _ref_b2u(map): i64 {
+    var printable = alloc(256 * 8);
+    var b = 0;
+    while (b < 256) {
+        var p = 0;
+        if ((b >= 33) && (b <= 126)) { p = 1; }
+        if ((b >= 161) && (b <= 172)) { p = 1; }
+        if ((b >= 174) && (b <= 255)) { p = 1; }
+        store64(printable + b * 8, p);
+        b = b + 1;
+    }
+    var n = 0;
+    b = 0;
+    while (b < 256) {
+        if (load64(printable + b * 8) == 1) {
+            store64(map + b * 8, b);
+        } else {
+            store64(map + b * 8, 256 + n);
+            n = n + 1;
+        }
+        b = b + 1;
+    }
+    return n;
+}
+
+# Byte-map group: both directions against the rebuilt table.
+fn test_byte_map(): i64 {
+    test_group("byte map: _g2_b2u / _g2_u2b == encoder.py's bytes_to_unicode");
+    var map = alloc(256 * 8);
+    var extra = _ref_b2u(map);
+    assert_eq(extra, 68, "68 bytes take a stand-in from 256 up");
+    var bad = 0;
+    var b = 0;
+    while (b < 256) {
+        if (_g2_b2u(b) != load64(map + b * 8)) { bad = bad + 1; }
+        if (_g2_u2b(load64(map + b * 8)) != b) { bad = bad + 1; }
+        b = b + 1;
+    }
+    assert_eq(bad, 0, "every byte maps to encoder.py's code point and back");
+    # Every code point that is no byte's stand-in maps to -1.
+    var used = 0; var stray = 0;
+    var cp = 0;
+    while (cp < 400) {
+        if (_g2_u2b(cp) >= 0) {
+            used = used + 1;
+            if (_g2_b2u(_g2_u2b(cp)) != cp) { stray = stray + 1; }
+        }
+        cp = cp + 1;
+    }
+    assert_eq(used, 256, "exactly 256 code points stand for a byte");
+    assert_eq(stray, 0, "each of them round-trips");
+    assert_eq(_g2_b2u(32), 288, "space is U+0120 (the G with a dot above)");
+    assert_eq(_g2_b2u(10), 266, "newline is U+010A");
+    assert_eq(_g2_u2b(0 - 1), 0 - 1, "a negative code point stands for no byte");
+    return 0;
+}
+
+# ---- a small GPT-2-shaped table ---------------------------------------------------
+# Token strings are written the way vocab.json spells them (the byte stand-ins, UTF-8).
+# Ids 0-255 are the single bytes in GPT-2's order (id i is byte (i + 33) & 255, so "!"
+# is id 0), then the nine merge results, then "<|endoftext|>".
+var tb_toks = 0;    # (pointer, length) per id
+var tb_merges = 0;  # (pointer, length) per rank
+var tb_nt = 0;
+var tb_nm = 0;
+
+# Spell raw bytes[0, n) in the stand-ins at out; returns the string's length.
+fn tb_spell(raw, n, out): i64 {
+    var k = 0;
+    var i = 0;
+    while (i < n) {
+        var cp = _g2_b2u(load8(raw + i));
+        if (cp < 128) {
+            store8(out + k, cp);
+            k = k + 1;
+        } else {
+            store8(out + k, 192 | (cp >> 6));
+            store8(out + k + 1, 128 | (cp & 63));
+            k = k + 2;
+        }
+        i = i + 1;
+    }
+    return k;
+}
+
+# Append a token whose raw bytes are the NUL-terminated `s`; returns its id.
+fn tb_tok(s): i64 {
+    var n = strlen(s);
+    var out = alloc(2 * n + 8);
+    var k = tb_spell(s, n, out);
+    store64(tb_toks + tb_nt * 16, out);
+    store64(tb_toks + tb_nt * 16 + 8, k);
+    tb_nt = tb_nt + 1;
+    return tb_nt - 1;
+}
+
+# Append the merge line "a b" (raw a and b, NUL-terminated); returns its rank.
+fn tb_merge(a, b): i64 {
+    var na = strlen(a);
+    var nb = strlen(b);
+    var out = alloc(2 * (na + nb) + 8);
+    var k = tb_spell(a, na, out);
+    store8(out + k, 32);
+    k = k + 1 + tb_spell(b, nb, out + k + 1);
+    store64(tb_merges + tb_nm * 16, out);
+    store64(tb_merges + tb_nm * 16 + 8, k);
+    tb_nm = tb_nm + 1;
+    return tb_nm - 1;
+}
+
+# Build the table into tb_toks / tb_merges (266 tokens, 9 merges).
+fn tb_build(): i64 {
+    tb_toks = alloc(16 * 400);
+    tb_merges = alloc(16 * 64);
+    tb_nt = 0; tb_nm = 0;
+    var one[8];
+    var i = 0;
+    while (i < 256) {
+        store8(&one, (i + 33) & 255);
+        store8(&one + 1, 0);
+        var n = 1;
+        var out = alloc(8);
+        var k = tb_spell(&one, n, out);
+        store64(tb_toks + tb_nt * 16, out);
+        store64(tb_toks + tb_nt * 16 + 8, k);
+        tb_nt = tb_nt + 1;
+        i = i + 1;
+    }
+    tb_merge("h", "e"); tb_tok("he");
+    tb_merge("l", "l"); tb_tok("ll");
+    tb_merge("he", "ll"); tb_tok("hell");
+    tb_merge("hell", "o"); tb_tok("hello");
+    tb_merge(" ", "w"); tb_tok(" w");
+    tb_merge("o", "r"); tb_tok("or");
+    tb_merge(" w", "or"); tb_tok(" wor");
+    tb_merge(" wor", "l"); tb_tok(" worl");
+    tb_merge(" worl", "d"); tb_tok(" world");
+    tb_tok("<|endoftext|>");
+    return 0;
+}
+
+# The installed id of the NUL-terminated raw string s (gpt2_tok_id).
+fn tb_id(s): i64 { return gpt2_tok_id(s, strlen(s)); }
+
+# Overwrite id's string with the spelling of the NUL-terminated raw `s`.
+fn tb_set(id, s): i64 {
+    var n = strlen(s);
+    var out = alloc(2 * n + 8);
+    store64(tb_toks + id * 16, out);
+    store64(tb_toks + id * 16 + 8, tb_spell(s, n, out));
+    return 0;
+}
+
+# Overwrite rank r's line with the bytes of the NUL-terminated `line` (taken as already
+# spelled: ASCII letters stand for themselves).
+fn tb_set_line(r, line): i64 {
+    store64(tb_merges + r * 16, line);
+    store64(tb_merges + r * 16 + 8, strlen(line));
+    return 0;
+}
+
+# Load the table as built (the expected success).
+fn tb_load(): i64 { return gpt2_tok_load(tb_toks, tb_nt, tb_merges, tb_nm); }
+
+# Load group: success, lookups, every refusal, slot reuse.
+fn test_load(): i64 {
+    test_group("load: gpt2_tok_load, lookups, refusals, slot reuse");
+    assert_eq(gpt2_tok_vocab(), 0, "no vocabulary before the first load");
+    assert_eq(tb_id("he"), 0 - 1, "no lookups before the first load");
+    var o0[64];
+    var s0[64];
+    assert_eq(gpt2_tok_encode("he", 2, &o0, &s0), 0 - 1, "no encoding before the first load");
+    tb_build();
+    assert_eq(tb_load(), 266, "the table loads");
+    assert_eq(gpt2_tok_vocab(), 266, "vocab size");
+    assert_eq(gpt2_tok_nmerges(), 9, "merge count");
+    assert_eq(tb_id("!"), 0, "\"!\" is id 0, as in GPT-2");
+    assert_eq(tb_id("h"), (104 - 33) & 255, "a single byte's id");
+    assert_eq(tb_id("he"), 256, "merge 0 makes id 256");
+    assert_eq(tb_id(" world"), 264, "merge 8 makes id 264");
+    assert_eq(tb_id("<|endoftext|>"), 265, "a token no merge makes is still found");
+    assert_eq(tb_id("zz"), 0 - 1, "bytes that are no token");
+    assert_eq(gpt2_tok_id("he", 0), 0 - 1, "n = 0");
+    assert_eq(gpt2_tok_id("he", GPT2_TOK_MAX_TOKLEN() + 1), 0 - 1, "n past the cap");
+    var bad = 0;
+    var b = 0;
+    var one[8];
+    while (b < 256) {
+        store8(&one, b);
+        if (gpt2_tok_id(&one, 1) != ((b + 223) & 255)) { bad = bad + 1; }
+        b = b + 1;
+    }
+    assert_eq(bad, 0, "every byte's id");
+
+    # -1: counts and arrays
+    assert_eq(gpt2_tok_load(tb_toks, 255, tb_merges, tb_nm), 0 - 1, "fewer than 256 tokens");
+    assert_eq(gpt2_tok_load(tb_toks, GPT2_TOK_MAX_TOKENS() + 1, tb_merges, 0), 0 - 1, "too many tokens");
+    assert_eq(gpt2_tok_load(tb_toks, tb_nt, tb_merges, 0 - 1), 0 - 1, "negative merge count");
+    assert_eq(gpt2_tok_load(tb_toks, tb_nt, tb_merges, GPT2_TOK_MAX_MERGES() + 1), 0 - 1, "too many merges");
+    assert_eq(gpt2_tok_load(0, tb_nt, tb_merges, tb_nm), 0 - 1, "null token array");
+    assert_eq(gpt2_tok_load(tb_toks, tb_nt, 0, tb_nm), 0 - 1, "null merge array");
+    assert_eq(gpt2_tok_load(tb_toks, tb_nt, 0, 0), 266, "no merges: byte level, null array allowed");
+    assert_eq(gpt2_tok_nmerges(), 0, "the byte-level table is live");
+    assert_eq(tb_load(), 266, "and the full one again");
+
+    # -2: token strings
+    var p0 = load64(tb_toks + 265 * 16);
+    var l0 = load64(tb_toks + 265 * 16 + 8);
+    store64(tb_toks + 265 * 16 + 8, 0);
+    assert_eq(tb_load(), 0 - 2, "an empty token string");
+    store64(tb_toks + 265 * 16, "A B");
+    store64(tb_toks + 265 * 16 + 8, 3);
+    assert_eq(tb_load(), 0 - 2, "a raw space is no stand-in");
+    store64(tb_toks + 265 * 16, "\xe4\xb8\xad");
+    store64(tb_toks + 265 * 16 + 8, 3);
+    assert_eq(tb_load(), 0 - 2, "a 3-byte code point is no stand-in");
+    store64(tb_toks + 265 * 16, "\xc4");
+    store64(tb_toks + 265 * 16 + 8, 1);
+    assert_eq(tb_load(), 0 - 2, "a truncated 2-byte code point");
+    var long = alloc(GPT2_TOK_MAX_TOKLEN() + 8);
+    memset(long, 97, GPT2_TOK_MAX_TOKLEN() + 1);
+    store64(tb_toks + 265 * 16, long);
+    store64(tb_toks + 265 * 16 + 8, GPT2_TOK_MAX_TOKLEN() + 1);
+    assert_eq(tb_load(), 0 - 2, "a token past GPT2_TOK_MAX_TOKLEN bytes");
+    store64(tb_toks + 265 * 16, 0);
+    store64(tb_toks + 265 * 16 + 8, 3);
+    assert_eq(tb_load(), 0 - 2, "a null token string");
+    store64(tb_toks + 265 * 16, p0);
+    store64(tb_toks + 265 * 16 + 8, l0);
+
+    # -3, -4: duplicates, a missing byte
+    tb_set(265, "hello");
+    assert_eq(tb_load(), 0 - 3, "two ids with the same bytes");
+    tb_set(265, "<|endoftext|>");
+    var pa = load64(tb_toks + 32 * 16);
+    var la = load64(tb_toks + 32 * 16 + 8);
+    tb_set(32, "AA");
+    assert_eq(tb_load(), 0 - 4, "byte A has no token of its own");
+    store64(tb_toks + 32 * 16, pa);
+    store64(tb_toks + 32 * 16 + 8, la);
+
+    # -5: merge lines
+    var mp = load64(tb_merges + 0);
+    var ml = load64(tb_merges + 8);
+    tb_set_line(0, "he");
+    assert_eq(tb_load(), 0 - 5, "a merge line with no space");
+    tb_set_line(0, "h e e");
+    assert_eq(tb_load(), 0 - 5, "a merge line with two spaces");
+    tb_set_line(0, "h ");
+    assert_eq(tb_load(), 0 - 5, "an empty right part");
+    tb_set_line(0, " e");
+    assert_eq(tb_load(), 0 - 5, "an empty left part");
+    tb_set_line(0, "zz e");
+    assert_eq(tb_load(), 0 - 5, "a part that is no token");
+    tb_set_line(0, "h \xe4\xb8\xad");
+    assert_eq(tb_load(), 0 - 5, "a part that is not in the stand-ins");
+    store64(tb_merges + 8, 0);
+    assert_eq(tb_load(), 0 - 5, "an empty merge line");
+
+    # -6: results, repeats, order
+    tb_set_line(0, "e h");
+    assert_eq(tb_load(), 0 - 6, "a result that is no token");
+    tb_set_line(0, "l l");
+    assert_eq(tb_load(), 0 - 6, "a pair that repeats (rank 1 is l l too)");
+    tb_set_line(0, "hell o");
+    assert_eq(tb_load(), 0 - 6, "a merge that uses a token made later");
+    tb_set_line(0, "<|endoftext|> h");
+    assert_eq(tb_load(), 0 - 6, "a merge that uses a token no byte or merge makes");
+    store64(tb_merges + 0, mp);
+    store64(tb_merges + 8, ml);
+
+    # every refusal above left the full table installed
+    assert_eq(gpt2_tok_vocab(), 266, "refusals keep the installed vocabulary");
+    assert_eq(gpt2_tok_nmerges(), 9, "and its merges");
+    assert_eq(tb_id(" world"), 264, "and its lookups");
+
+    # repeated loads reuse the two slots
+    assert_eq(tb_load(), 266, "load again");
+    var u1 = alloc_used();
+    assert_eq(tb_load(), 266, "and again");
+    assert_eq(tb_load(), 266, "and again");
+    assert_eq(tb_load(), 266, "and again");
+    assert_eq(alloc_used(), u1, "repeated loads allocate nothing new");
+    return 0;
+}
+
+# ---- the pre-tokenizer -------------------------------------------------------------
+
+# 1 when text[0, len) splits into exactly the n pieces whose byte lengths are the bytes
+# of `lens`, else 0.
+fn sp_match(text, len, lens, n): i64 {
+    var i = 0;
+    var k = 0;
+    while (i < len) {
+        var j = _g2_piece_end(text, len, i);
+        if ((j <= i) || (j > len)) { return 0; }
+        if (k >= n) { return 0; }
+        if (j - i != load8(lens + k)) { return 0; }
+        i = j;
+        k = k + 1;
+    }
+    if (k != n) { return 0; }
+    return 1;
+}
+
+# One split case.
+fn sp_case(text, len, lens, n, name): i64 {
+    assert_eq(sp_match(text, len, lens, n), 1, name);
+    return 0;
+}
+
+# Split group: every alternative of the pattern, white space, invalid UTF-8, scripts.
+fn test_split(): i64 {
+    test_group("split: the pre-tokenizer's pieces == regex over GPT-2's pattern");
+    sp_case("a\x80b", 3, "\x01\x01\x01", 3, "continuation byte");
+    sp_case("\xc3", 1, "\x01", 1, "truncated lead");
+    sp_case("\xed\xa0\x80", 3, "\x03", 1, "encoded surrogate");
+    sp_case("\xf4\x90\x80\x80", 4, "\x04", 1, "past U+10FFFF");
+    sp_case("\xc0\xaf", 2, "\x02", 1, "overlong");
+    sp_case("\xe2\x82", 2, "\x02", 1, "truncated 3-byte");
+    sp_case("\xe2\x82\xe2\x82\xac", 5, "\x05", 1, "bad then good");
+    sp_case(" \x80\x81 x", 5, "\x03\x02", 2, "space joins bad bytes");
+    sp_case("Hello world", 11, "\x05\x06", 2, "words");
+    sp_case("don't I'll", 10, "\x03\x02\x02\x03", 4, "contractions 1");
+    sp_case("we're they've", 13, "\x02\x03\x05\x03", 4, "contractions 2");
+    sp_case("I'm he'd it's", 13, "\x01\x02\x03\x02\x03\x02", 6, "contractions 3");
+    sp_case("'S 'Re 'LL", 10, "\x01\x01\x02\x02\x02\x02", 6, "upper case is no contraction");
+    sp_case("a's''s'", 7, "\x01\x02\x02\x01\x01", 5, "apostrophes");
+    sp_case("12345 678 3rd", 13, "\x05\x04\x02\x02", 4, "digits");
+    sp_case(" 42", 3, "\x03", 1, "space joins digits");
+    sp_case("a  b", 4, "\x01\x01\x02", 3, "two spaces");
+    sp_case("a\x0a\x0ab", 4, "\x01\x01\x01\x01", 4, "blank line");
+    sp_case("a \x0ab", 4, "\x01\x01\x01\x01", 4, "space then newline");
+    sp_case("\x09\x09x", 3, "\x01\x01\x01", 3, "tabs");
+    sp_case("x   ", 4, "\x01\x03", 2, "trailing spaces");
+    sp_case("   x", 4, "\x02\x02", 2, "leading spaces");
+    sp_case("a\xc2\xa0b", 4, "\x01\x02\x01", 3, "no-break space");
+    sp_case("a\xe3\x80\x80\xe3\x80\x80b", 8, "\x01\x03\x03\x01", 4, "ideographic spaces");
+    sp_case("a \xe3\x80\x80b", 6, "\x01\x01\x03\x01", 4, "space then ideographic space");
+    sp_case("!!! ...?!", 9, "\x03\x06", 2, "punctuation");
+    sp_case(" (x)", 4, "\x02\x01\x01", 3, "space joins punctuation");
+    sp_case("na\xc3\xafve caf\xc3\xa9", 12, "\x06\x06", 2, "Latin 1");
+    sp_case(" Stra\xc3\x9fe", 8, "\x08", 1, "Latin 2");
+    sp_case("\xd0\x9c\xd0\xbe\xd1\x81\xd0\xba\xd0\xb2\xd0\xb0", 12, "\x0c", 1, "Cyrillic");
+    sp_case(" \xe6\x9d\xb1\xe4\xba\xac", 7, "\x07", 1, "CJK");
+    sp_case(" \xed\x95\x9c\xea\xb5\xad\xec\x96\xb4", 10, "\x0a", 1, "Hangul");
+    sp_case("\xe0\xa4\xb9\xe0\xa4\xbf\xe0\xa4\xa8", 9, "\x03\x03\x03", 3, "Devanagari marks 1");
+    sp_case("\xe0\xa5\x8d\xe0\xa4\xa6\xe0\xa5\x80", 9, "\x03\x03\x03", 3, "Devanagari marks 2");
+    sp_case("x\xc2\xb2 \xc2\xbd \xe2\x85\xab \xd9\xa3", 13, "\x01\x02\x03\x04\x03", 5, "other numbers");
+    sp_case("\xf0\x9f\x99\x82\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd", 12, "\x0c", 1, "emoji");
+    sp_case("e\xcc\x81", 3, "\x01\x02", 2, "combining mark");
+    sp_case("\x1c\x1f", 2, "\x02", 1, "not white space");
+    sp_case("a\xc2\x85b", 4, "\x01\x02\x01", 3, "next line");
+    sp_case("'", 1, "\x01", 1, "lone apostrophe");
+    sp_case("a 's", 4, "\x01\x02\x01", 3, "space apostrophe");
+    sp_case("x\x0d\x0ay", 4, "\x01\x01\x01\x01", 4, "CRLF");
+    sp_case(" ", 1, "\x01", 1, "one space");
+    return 0;
+}
+
+# ---- encoding -----------------------------------------------------------------------
+
+# Encode the NUL-terminated raw s into the module scratch; returns the id count.
+var en_out = 0;
+var en_scr = 0;
+fn en(s): i64 {
+    var n = strlen(s);
+    if (en_out == 0) {
+        en_out = alloc(8 * 8192);
+        en_scr = alloc(gpt2_tok_scratch_bytes(8192));
+    }
+    return gpt2_tok_encode(s, n, en_out, en_scr);
+}
+
+# The i-th id of the last en() call.
+fn en_id(i): i64 { return load64(en_out + i * 8); }
+
+# Encode group: the contract on the small table.
+fn test_encode(): i64 {
+    test_group("encode: gpt2_tok_encode on the small table");
+    assert_eq(tb_load(), 266, "the small table is installed");
+    assert_eq(en("hello world"), 2, "hello world is two tokens");
+    assert_eq(en_id(0), 259, "hello");
+    assert_eq(en_id(1), 264, " world");
+    assert_eq(en("hellohello"), 2, "one piece, the same merges twice");
+    assert_eq(en_id(0) + en_id(1), 2 * 259, "hello hello");
+    assert_eq(en("hel"), 2, "he + l");
+    assert_eq(en_id(0), 256, "he");
+    assert_eq(en_id(1), tb_id("l"), "l");
+    assert_eq(en("world"), 4, "no space: w, or, l, d");
+    assert_eq(en_id(1), tb_id("or"), "or");
+    assert_eq(en(" w"), 1, "a space joins the letters after it");
+    assert_eq(en(""), 0, "the empty text");
+    assert_eq(gpt2_tok_encode("x", 0 - 1, en_out, en_scr), 0 - 2, "negative len");
+    assert_eq(gpt2_tok_encode("x", GPT2_TOK_ENC_MAX() + 1, en_out, en_scr), 0 - 2, "len past the cap");
+    assert_eq(gpt2_tok_encode(0, 1, en_out, en_scr), 0 - 2, "null text");
+    assert_eq(gpt2_tok_encode("x", 1, 0, en_scr), 0 - 2, "null out");
+    assert_eq(gpt2_tok_encode("x", 1, en_out, 0), 0 - 2, "null scratch");
+    assert_eq(gpt2_tok_encode(0, 0, 0, 0), 0, "len 0 needs no buffers");
+    assert_eq(gpt2_tok_scratch_bytes(0 - 1), 0 - 1, "scratch for a negative len");
+    assert_eq(gpt2_tok_scratch_bytes(0), 8, "scratch for nothing");
+    assert_eq(gpt2_tok_scratch_bytes(10), 408, "40 bytes a byte, plus 8");
+    var all = alloc(256);
+    var b = 0;
+    while (b < 256) { store8(all + b, b); b = b + 1; }
+    var n = gpt2_tok_encode(all, 256, en_out, en_scr);
+    var bad = 0;
+    var i = 0;
+    while (i < n) {
+        if ((en_id(i) < 0) || (en_id(i) >= 266)) { bad = bad + 1; }
+        i = i + 1;
+    }
+    assert_eq(n, 256, "every byte value encodes, one id each (no merge applies)");
+    assert_eq(bad, 0, "every id is in the vocabulary");
+    return 0;
+}
+
+# ---- decoding -----------------------------------------------------------------------
+
+# Decode group: the contract on the small table.
+fn test_decode(): i64 {
+    test_group("decode: gpt2_tok_decode on the small table");
+    var out = alloc(64);
+    var n = en("hello world");
+    assert_eq(gpt2_tok_decode(en_out, n, out, 64), 11, "hello world decodes to 11 bytes");
+    assert_eq(memeq(out, "hello world", 11), 1, "and to its text");
+    var eot[8];
+    store64(&eot, tb_id("<|endoftext|>"));
+    assert_eq(gpt2_tok_decode(&eot, 1, out, 64), 13, "<|endoftext|> decodes to its 13 bytes");
+    assert_eq(memeq(out, "<|endoftext|>", 13), 1, "as written");
+    assert_eq(gpt2_tok_decode(en_out, 0, 0, 0), 0, "no ids, no buffers needed");
+    assert_eq(gpt2_tok_decode(en_out, 0 - 1, out, 64), 0 - 2, "negative n");
+    assert_eq(gpt2_tok_decode(0, 1, out, 64), 0 - 2, "null ids");
+    assert_eq(gpt2_tok_decode(en_out, 1, 0, 64), 0 - 2, "null out");
+    memset(out, 7, 64);
+    var ids = alloc(32);
+    store64(ids, 259);
+    store64(ids + 8, 266);
+    assert_eq(gpt2_tok_decode(ids, 2, out, 64), 0 - 3, "an id past the vocabulary");
+    store64(ids + 8, 0 - 1);
+    assert_eq(gpt2_tok_decode(ids, 2, out, 64), 0 - 3, "a negative id");
+    store64(ids + 8, 264);
+    assert_eq(gpt2_tok_decode(ids, 2, out, 10), 0 - 4, "11 bytes into 10");
+    var clean = 1;
+    var i = 0;
+    while (i < 64) {
+        if (load8(out + i) != 7) { clean = 0; }
+        i = i + 1;
+    }
+    assert_eq(clean, 1, "refusals wrote nothing");
+    assert_eq(gpt2_tok_decode(ids, 2, out, 11), 11, "exactly enough room");
+    return 0;
+}
+
+# ---- encoder.py's loop, verbatim (the reference for the heap encoder) --------------
+
+# encoder.py's bpe(): while some adjacent pair is a merge, take the lowest-rank pair and
+# merge every occurrence of it, left to right. Works on the n ids at w through tmp;
+# returns how many remain.
+fn ref_bpe(w, n, tmp): i64 {
+    var t = _g2_t;
+    while (n >= 2) {
+        var best = 0 - 1;
+        var first = 0;
+        var second = 0;
+        var p = 0;
+        while (p < n - 1) {
+            var r = _g2_pair_rank(t, load64(w + p * 8), load64(w + (p + 1) * 8));
+            if ((r >= 0) && ((best < 0) || (r < best))) {
+                best = r; first = load64(w + p * 8); second = load64(w + (p + 1) * 8);
+            }
+            p = p + 1;
+        }
+        if (best < 0) { break; }
+        var res = load64(_g2f(t, 7) + best * 8);
+        var i = 0;
+        var k = 0;
+        while (i < n) {
+            if ((i < n - 1) && (load64(w + i * 8) == first) && (load64(w + (i + 1) * 8) == second)) {
+                store64(tmp + k * 8, res);
+                i = i + 2;
+            } else {
+                store64(tmp + k * 8, load64(w + i * 8));
+                i = i + 1;
+            }
+            k = k + 1;
+        }
+        i = 0;
+        while (i < k) { store64(w + i * 8, load64(tmp + i * 8)); i = i + 1; }
+        n = k;
+    }
+    return n;
+}
+
+# encoder.py's encode() over the same pieces; returns the id count.
+fn ref_encode(text, len, out, tmp): i64 {
+    var byteid = _g2f(_g2_t, 6);
+    var o = 0;
+    var i = 0;
+    while (i < len) {
+        var j = _g2_piece_end(text, len, i);
+        var k = 0;
+        while (k < j - i) {
+            store64(out + (o + k) * 8, load64(byteid + load8(text + i + k) * 8));
+            k = k + 1;
+        }
+        o = o + ref_bpe(out + o * 8, j - i, tmp);
+        i = j;
+    }
+    return o;
+}
+
+# ---- seeded random tables -------------------------------------------------------------
+var rt_s = 1;        # xorshift64 state
+var rt_raw = 0;      # raw bytes of each token (pointer per id)
+var rt_rlen = 0;     # their lengths
+var rt_alpha = 0;    # ids made only of a, b, c and space (merge candidates)
+var rt_na = 0;
+
+# The next xorshift64 value (never 0 for a nonzero seed).
+fn rt_next(): i64 {
+    rt_s = rt_s ^ (rt_s << 13);
+    rt_s = rt_s ^ (rt_s >> 7);
+    rt_s = rt_s ^ (rt_s << 17);
+    return rt_s;
+}
+
+# A value in [0, n).
+fn rt_below(n): i64 { return (rt_next() >> 1) % n; }
+
+# Append a token with raw bytes p[0, n) to the table under construction; returns its id.
+fn rt_tok(p, n): i64 {
+    var copy = alloc(n + 8);
+    memcpy(copy, p, n);
+    store64(rt_raw + tb_nt * 8, copy);
+    store64(rt_rlen + tb_nt * 8, n);
+    var out = alloc(2 * n + 8);
+    store64(tb_toks + tb_nt * 16, out);
+    store64(tb_toks + tb_nt * 16 + 8, tb_spell(p, n, out));
+    tb_nt = tb_nt + 1;
+    return tb_nt - 1;
+}
+
+# 1 when some token already has the raw bytes p[0, n).
+fn rt_has(p, n): i64 {
+    var id = 0;
+    while (id < tb_nt) {
+        if ((load64(rt_rlen + id * 8) == n) && (memeq(load64(rt_raw + id * 8), p, n) == 1)) { return 1; }
+        id = id + 1;
+    }
+    return 0;
+}
+
+# Append the merge of ids x and y and the token it makes (whose bytes must be new).
+fn rt_merge(x, y, buf): i64 {
+    var nx = load64(rt_rlen + x * 8);
+    var ny = load64(rt_rlen + y * 8);
+    memcpy(buf, load64(rt_raw + x * 8), nx);
+    memcpy(buf + nx, load64(rt_raw + y * 8), ny);
+    var line = alloc(2 * (nx + ny) + 8);
+    var k = tb_spell(buf, nx, line);
+    store8(line + k, 32);
+    k = k + 1 + tb_spell(buf + nx, ny, line + k + 1);
+    store64(tb_merges + tb_nm * 16, line);
+    store64(tb_merges + tb_nm * 16 + 8, k);
+    tb_nm = tb_nm + 1;
+    var res = rt_tok(buf, nx + ny);
+    store64(rt_alpha + rt_na * 8, res);
+    rt_na = rt_na + 1;
+    return res;
+}
+
+# Build a random table: the 256 bytes, the merges aa, ab, bc and " a", then up to `want`
+# merges in all of two a/b/c/space tokens, each making a token no earlier merge made (so
+# the heap order is encoder.py's).
+fn rt_build(seed, want): i64 {
+    rt_s = seed;
+    tb_toks = alloc(16 * 2048);
+    tb_merges = alloc(16 * 1024);
+    rt_raw = alloc(8 * 2048);
+    rt_rlen = alloc(8 * 2048);
+    rt_alpha = alloc(8 * 2048);
+    tb_nt = 0; tb_nm = 0; rt_na = 0;
+    var one[8];
+    var i = 0;
+    while (i < 256) {
+        var b = (i + 33) & 255;
+        store8(&one, b);
+        var id = rt_tok(&one, 1);
+        if ((b == 97) || (b == 98) || (b == 99) || (b == 32)) {
+            store64(rt_alpha + rt_na * 8, id);
+            rt_na = rt_na + 1;
+        }
+        i = i + 1;
+    }
+    var buf = alloc(64);
+    var ia = (97 + 223) & 255;
+    var ib = (98 + 223) & 255;
+    var ic = (99 + 223) & 255;
+    var isp = (32 + 223) & 255;
+    rt_merge(ia, ia, buf);
+    rt_merge(ia, ib, buf);
+    rt_merge(ib, ic, buf);
+    rt_merge(isp, ia, buf);
+    var tries = 0;
+    while ((tb_nm < want) && (tries < 50000)) {
+        tries = tries + 1;
+        var x = load64(rt_alpha + rt_below(rt_na) * 8);
+        var y = load64(rt_alpha + rt_below(rt_na) * 8);
+        var nx = load64(rt_rlen + x * 8);
+        var ny = load64(rt_rlen + y * 8);
+        if (nx + ny > 12) { continue; }
+        memcpy(buf, load64(rt_raw + x * 8), nx);
+        memcpy(buf + nx, load64(rt_raw + y * 8), ny);
+        if (rt_has(buf, nx + ny) == 1) { continue; }
+        rt_merge(x, y, buf);
+    }
+    return tb_nm;
+}
+
+# Fill text[0, n) with a/b/c/space mostly, and now and then a byte the table has no
+# merge for (x, newline, an apostrophe, a digit, a byte that is not UTF-8).
+fn rt_text(text, n): i64 {
+    var i = 0;
+    while (i < n) {
+        var c = rt_below(20);
+        var b = 97 + rt_below(3);
+        if (c < 4) { b = 32; }
+        if (c == 4) {
+            var o = rt_below(5);
+            if (o == 0) { b = 120; }
+            if (o == 1) { b = 10; }
+            if (o == 2) { b = 39; }
+            if (o == 3) { b = 49; }
+            if (o == 4) { b = 200; }
+        }
+        store8(text + i, b);
+        i = i + 1;
+    }
+    return n;
+}
+
+# Heap group: the heap encoder == encoder.py's loop.
+fn test_heap(): i64 {
+    test_group("heap: the heap encoder == encoder.py's merge loop");
+    var text = alloc(8192);
+    var a = alloc(8 * 8192);
+    var b = alloc(8 * 8192);
+    var tmp = alloc(8 * 8192);
+    var scr = alloc(gpt2_tok_scratch_bytes(8192));
+    var tables = 0;
+    var cases = 0;
+    var bad = 0;
+    var ids = 0;
+    var bytes = 0;
+    var back = 0;
+    var seed = 1;
+    while (seed <= 6) {
+        var m = rt_build(seed * 7919, 60 * seed);
+        if (gpt2_tok_load(tb_toks, tb_nt, tb_merges, tb_nm) != tb_nt) { bad = bad + 1000; }
+        if (gpt2_tok_nmerges() != m) { bad = bad + 1000; }
+        tables = tables + 1;
+        var c = 0;
+        while (c < 250) {
+            var n = rt_text(text, rt_below(300));
+            var na = gpt2_tok_encode(text, n, a, scr);
+            var nb = ref_encode(text, n, b, tmp);
+            if ((na != nb) || (memeq(a, b, 8 * na) != 1)) { bad = bad + 1; }
+            if (gpt2_tok_decode(a, na, tmp, 8192) != n) { back = back + 1; }
+            if (memeq(tmp, text, n) != 1) { back = back + 1; }
+            ids = ids + na;
+            bytes = bytes + n;
+            cases = cases + 1;
+            c = c + 1;
+        }
+        seed = seed + 1;
+    }
+    assert_eq(tables, 6, "six random tables loaded");
+    assert_eq(cases, 1500, "1,500 random texts");
+    assert_eq(bad, 0, "the heap encoder equals encoder.py's loop on every one");
+    assert_eq(back, 0, "and every encoding decodes back to its text");
+    assert_eq((ids < bytes), 1, "merges applied (fewer ids than bytes)");
+    # Long single pieces: runs the heap at depth, against the O(n^2) loop.
+    memset(text, 97, 6000);
+    var la = gpt2_tok_encode(text, 6000, a, scr);
+    var lb = ref_encode(text, 6000, b, tmp);
+    assert_eq((la == lb) && (memeq(a, b, 8 * la) == 1), 1, "6,000 a's: one piece");
+    assert_eq((la <= 3000), 1, "aa merged throughout");
+    var i = 0;
+    while (i < 6000) { store8(text + i, 97 + (i & 1)); i = i + 1; }
+    la = gpt2_tok_encode(text, 6000, a, scr);
+    lb = ref_encode(text, 6000, b, tmp);
+    assert_eq((la == lb) && (memeq(a, b, 8 * la) == 1), 1, "abab...: one piece");
+    assert_eq((la <= 3000), 1, "ab merged throughout");
+    return 0;
+}
+
+# ---- the oracle: GPT-2's own vocabulary -----------------------------------------------
+
+# The little-endian u32 at p.
+fn or_u32(p): i64 { return load32(p) & 4294967295; }
+
+# Oracle group: load GPT-2 and match every fixture case.
+fn test_oracle(): i64 {
+    test_group("oracle: GPT-2's vocabulary == HF tokenizers, tiktoken, encoder.py");
+    var lb[8];
+    var buf = file_read_whole_max("tests/fixtures/gpt2_v1.bin", 8388608, &lb);
+    assert_eq((buf != 0), 1, "the fixture reads (run from the repository root)");
+    if (buf == 0) { return 0; }
+    var size = load64(&lb);
+    assert_eq(memeq(buf, "AKGPT2F1", 8), 1, "fixture magic");
+    var pos = 8;
+    var T = or_u32(buf + pos);
+    pos = pos + 4;
+    var toks = alloc(16 * T);
+    var i = 0;
+    while (i < T) {
+        var l = or_u32(buf + pos);
+        store64(toks + i * 16, buf + pos + 4);
+        store64(toks + i * 16 + 8, l);
+        pos = pos + 4 + l;
+        i = i + 1;
+    }
+    var M = or_u32(buf + pos);
+    pos = pos + 4;
+    var merges = alloc(16 * M);
+    i = 0;
+    while (i < M) {
+        var ml = or_u32(buf + pos);
+        store64(merges + i * 16, buf + pos + 4);
+        store64(merges + i * 16 + 8, ml);
+        pos = pos + 4 + ml;
+        i = i + 1;
+    }
+    assert_eq(gpt2_tok_load(toks, T, merges, M), 50257, "GPT-2's 50,257 tokens load");
+    assert_eq(gpt2_tok_nmerges(), 50000, "and its 50,000 merges");
+    assert_eq(gpt2_tok_id("<|endoftext|>", 13), 50256, "<|endoftext|> is 50256");
+    assert_eq(gpt2_tok_id(" the", 4), 262, "\" the\" is 262");
+    assert_eq(gpt2_tok_id("!", 1), 0, "\"!\" is 0");
+    var C = or_u32(buf + pos);
+    pos = pos + 4;
+    var out = alloc(8 * 65536);
+    var scr = alloc(gpt2_tok_scratch_bytes(65536));
+    var back = alloc(65536);
+    var agree3 = 0; var alone = 0; var special = 0;
+    var bad_split = 0; var bad_ids = 0; var bad_back = 0; var big = 0;
+    var c = 0;
+    while (c < C) {
+        var flags = or_u32(buf + pos);
+        var tl = or_u32(buf + pos + 4);
+        var text = buf + pos + 8;
+        pos = pos + 8 + tl;
+        if (flags == 3) { agree3 = agree3 + 1; }
+        if (flags == 0) { alone = alone + 1; }
+        if (flags == 2) { special = special + 1; }
+        var np = or_u32(buf + pos);
+        var lens = buf + pos + 4;
+        pos = pos + 4 + 4 * np;
+        var ni = or_u32(buf + pos);
+        var want = buf + pos + 4;
+        pos = pos + 4 + 4 * ni;
+        if (tl > 65536) { big = big + 1; c = c + 1; continue; }
+        # pieces
+        var at = 0;
+        var k = 0;
+        var ok = 1;
+        while (at < tl) {
+            var j = _g2_piece_end(text, tl, at);
+            if ((k >= np) || (j - at != or_u32(lens + 4 * k))) { ok = 0; break; }
+            at = j;
+            k = k + 1;
+        }
+        if ((ok == 0) || (k != np)) { bad_split = bad_split + 1; }
+        # ids
+        var n = gpt2_tok_encode(text, tl, out, scr);
+        if (n != ni) {
+            bad_ids = bad_ids + 1;
+        } else {
+            var q = 0;
+            while (q < n) {
+                if (load64(out + q * 8) != or_u32(want + 4 * q)) { bad_ids = bad_ids + 1; break; }
+                q = q + 1;
+            }
+        }
+        # and back
+        var nb = gpt2_tok_decode(out, n, back, 65536);
+        if ((nb != tl) || (memeq(back, text, tl) != 1)) { bad_back = bad_back + 1; }
+        c = c + 1;
+    }
+    assert_eq(pos, size, "the fixture parses to its last byte");
+    assert_eq(C, 2059, "2,059 cases");
+    assert_eq(agree3, 2039, "2,039 where HF tokenizers and tiktoken agree with encoder.py");
+    assert_eq(alone, 19, "19 that are not UTF-8 (encoder.py alone)");
+    assert_eq(special, 1, "1 holding <|endoftext|> (HF parses it, akshara and tiktoken do not)");
+    assert_eq(big, 0, "no case past the test buffers");
+    assert_eq(bad_split, 0, "every case splits into the oracle's pieces");
+    assert_eq(bad_ids, 0, "every case encodes to the oracle's ids");
+    assert_eq(bad_back, 0, "every encoding decodes back to its text");
+    return 0;
+}
+
+# Run every group; exit with the failure count.
+fn main(): i64 {
+    alloc_init();
+    test_byte_map();
+    test_load();
+    test_split();
+    test_encode();
+    test_decode();
+    test_heap();
+    test_oracle();
+    return assert_summary();
+}
+
+var exit_code = main();
+sys_exit(exit_code);

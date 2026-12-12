@@ -13,6 +13,7 @@
 #
 # It runs the benchmark exactly as CI does:
 #   CYRIUS_DCE=1 cyrius bench tests/akshara.bcyr
+# (or the file BENCH names, e.g. BENCH=tests/gpt2.bcyr)
 # and parses lib/bench.cyr's `bench_report` line, whose label may contain
 # spaces, parentheses and commas:
 #   "  tok_encode 4KiB prompt i64 (512 merges): 11.751ms avg (min=… max=…) [20 iters]"
@@ -22,7 +23,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 CSV="bench-history.csv"
-BENCH="tests/akshara.bcyr"
+BENCH="${BENCH:-tests/akshara.bcyr}"   # BENCH=tests/gpt2.bcyr records the GPT-2 vocabulary rows
 RUNS="${RUNS:-3}"
 case "$RUNS" in
     ''|*[!0-9]*) echo "RUNS must be a positive integer, got '$RUNS'" >&2; exit 2 ;;

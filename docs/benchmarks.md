@@ -145,6 +145,38 @@ the cost, and was not kept. From 1.3.1 the benchmark file has a
 `stream_tok sweep 1Mi u16` row, the streamed twin of the `gd_ld` sweep, so
 `bench-history.csv` tracks this path.
 
+## The pretrained GPT-2 vocabulary (unreleased, recorded 2026-12-12)
+
+`tests/gpt2.bcyr`, run as CI runs it (`CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr`) and
+recorded with `BENCH=tests/gpt2.bcyr ./scripts/bench-history.sh` (median of three;
+the rows are stamped 1.3.1, the `VERSION` of the unreleased tree). The prose is a
+fixed 330-byte English paragraph with punctuation, digits, an accent, a CJK word and
+indented code, repeated to length.
+
+| Benchmark | Time |
+|---|---:|
+| `gpt2_tok_load`, GPT-2 (50,257 tokens, 50,000 merges) | 27.4 ms |
+| `gpt2_tok_encode`, 4 KiB prose | 0.51 ms |
+| `gpt2_tok_encode`, 1 MiB prose (350,898 ids) | 129.3 ms |
+| `gpt2_tok_encode`, 64 KiB single piece (a run of `a`) | 23.5 ms |
+| `gpt2_tok_decode`, 1 MiB prose | 4.9 ms |
+
+**For context, the Rust tokenizers on the same host and the same text**, called
+once per text from Python 3.14 (single string, so no batching or threads):
+
+| Text | akshara | HF tokenizers 0.23.3 | tiktoken 0.14.0 |
+|---|---:|---:|---:|
+| 4 KiB prose | 0.51 ms | 0.95 ms | 0.24 ms |
+| 1 MiB prose | 129 ms | 366 ms | 63 ms |
+| 64 KiB run of `a` | 23.5 ms | 20.5 ms | 9.1 ms |
+
+All three return the same 350,898 ids on the 1 MiB text and 16,384 on the run of
+`a`. akshara is about 2.8× faster than HF tokenizers on prose and about 2× slower
+than tiktoken. tiktoken has no pre-tokenizer pass of its own; it runs a compiled
+regex and merges by byte-string rank. The Python rows include one call's binding
+overhead, which is negligible at these sizes. These are one host's single runs,
+for orientation, not a fairness-ruled comparison.
+
 ## At the 64 MiB loader cap (1.1.2 only, one run)
 
 | Operation | 1.1.2 |

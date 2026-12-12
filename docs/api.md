@@ -61,6 +61,25 @@ path needs only rosnet (`t_alloc`/`t_zero`) + stdlib.
 | `tok_emit(id)` → 0 / -1 | Emit one id's bytes: byte level through the consumer's `_putc`, BPE through `print`. **-1** (nothing emitted) for `id < 0`, `id ≥ 256` at byte level, or `id ≥ g_bpe_base + g_bpe_nmerges` under BPE. |
 | `decode_char(id)` | base id → byte value. **Unchecked**: `id` in `[0, 256)` (and `< g_bpe_base` under BPE). |
 
+## Pretrained GPT-2 vocabulary (unreleased; profile `dist/akshara-gpt2.cyr`)
+
+A separate module (`src/gpt2.cyr`) with its own state: it shares nothing with the
+`g_*` tokenizer above, and a consumer imports `dist/akshara-gpt2.cyr` alone and
+declares the stdlib leaves its `.deps` sidecar lists (`unicode`). Ids equal HF's GPT-2
+tokenizer, tiktoken's `encode_ordinary` and OpenAI's `encoder.py`
+([ADR 0002](adr/0002-pretrained-gpt2-vocabulary.md),
+[architecture 004](architecture/004-gpt2-pretrained-vocabulary.md)).
+
+| fn | contract |
+|----|----------|
+| `gpt2_tok_load(toks, n_tokens, merges, n_merges)` → V | Install a vocabulary. `toks`: n_tokens (pointer, length) pairs, 16 bytes each — id i's string in GPT-2's byte stand-ins (`vocab.json` in id order, or GGUF `tokenizer.ggml.tokens`). `merges`: n_merges pairs — rank r's line `"left right"` (`merges.txt` without `#version`, or GGUF `tokenizer.ggml.merges`); may be null when n_merges is 0. Copies what it keeps. Returns n_tokens, or **-1** n_tokens outside [256, `GPT2_TOK_MAX_TOKENS`], n_merges outside [0, `GPT2_TOK_MAX_MERGES`], or a null array; **-2** a token string empty, null, not in the stand-ins, or over `GPT2_TOK_MAX_TOKLEN` bytes; **-3** two ids with the same bytes; **-4** a byte with no single-byte token; **-5** a merge line not exactly two non-empty parts around one space, or a part that is no token; **-6** a merge whose result is no token, that repeats a pair, or that uses a token no byte or earlier merge makes; **-7** the allocator refused. A refusal leaves the installed vocabulary as it was. Reloading reuses two table slots, so repeated loads allocate nothing new. |
+| `gpt2_tok_encode(text, len, out, scratch)` → n | Split `text[0, len)` into GPT-2's pieces, merge inside each, write the ids to `out` as i64 (room for `len` ids). `scratch` holds `gpt2_tok_scratch_bytes(len)` bytes; nothing is allocated. A byte that is not UTF-8 is one character of its own; special tokens are **not** recognized in text. Returns n (≤ len), or **-1** no vocabulary installed; **-2** len outside [0, `GPT2_TOK_ENC_MAX`], or a null text / out / scratch with len > 0. |
+| `gpt2_tok_scratch_bytes(len)` | 40 × len + 8, or **-1** for len < 0. |
+| `gpt2_tok_decode(ids, n, out, cap)` → bytes | Write the raw bytes of `ids[0, n)` to `out` (room for `cap`). Returns the byte count, or **-1** no vocabulary; **-2** n < 0, or a null ids / out with n > 0; **-3** an id outside [0, `gpt2_tok_vocab()`); **-4** the bytes would pass `cap`. Every id is checked before anything is written: a refusal writes nothing. |
+| `gpt2_tok_id(p, n)` → id | The id whose raw bytes are `p[0, n)` (e.g. the 13 bytes of `<\|endoftext\|>` → 50256 for GPT-2), or **-1** none, no vocabulary, or n outside [1, `GPT2_TOK_MAX_TOKLEN`]. |
+| `gpt2_tok_vocab()` / `gpt2_tok_nmerges()` | The installed vocabulary's size / merge count; 0 before the first successful load. |
+| `GPT2_TOK_MAX_TOKENS()` / `GPT2_TOK_MAX_MERGES()` / `GPT2_TOK_MAX_TOKLEN()` / `GPT2_TOK_ENC_MAX()` | 262,144 / 262,144 / 1,024 / 2^31 − 1 |
+
 ## Contract notes (frozen semantics)
 
 - **Caller-buffer, caller-guarantees**: the lib never owns I/O — file/stdin

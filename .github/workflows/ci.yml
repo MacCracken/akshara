@@ -79,9 +79,11 @@ jobs:
       - name: Docs check
         # Every public fn of the library carries a doc comment.
         run: |
-          out=$(cyrius doc --check src/tok.cyr 2>&1)
-          echo "$out"
-          if echo "$out" | grep -q 'undocumented:'; then echo "doc: undocumented public fns"; exit 1; fi
+          for f in src/tok.cyr src/gpt2.cyr; do
+            out=$(cyrius doc --check "$f" 2>&1)
+            echo "$out"
+            if echo "$out" | grep -q 'undocumented:'; then echo "doc: undocumented public fns in $f"; exit 1; fi
+          done
 
       - name: Build smoke
         run: |
@@ -104,7 +106,9 @@ jobs:
         run: cyrius test
 
       - name: Benchmarks
-        run: CYRIUS_DCE=1 cyrius bench tests/akshara.bcyr
+        run: |
+          CYRIUS_DCE=1 cyrius bench tests/akshara.bcyr
+          CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr
 
       - name: Fuzz
         run: |
@@ -122,6 +126,7 @@ jobs:
         # unresolved by design.)
         run: |
           cyrius distlib
+          cyrius distlib gpt2
           git diff --exit-code dist/ \
             || { echo "FAIL: dist/ is stale — run 'cyrius distlib' and commit."; exit 1; }
 
@@ -167,6 +172,13 @@ jobs:
           mkdir -p build
           cyrius build --aarch64 tests/akshara.tcyr build/test_a64
           "$QEMU" build/test_a64
+
+      - name: Cross-build + run the GPT-2 vocabulary suite on aarch64
+        # tests/gpt2.tcyr's oracle group: GPT-2's ids on the emulated target, from the
+        # committed fixture, read relative to the repository root.
+        run: |
+          cyrius build --aarch64 tests/gpt2.tcyr build/gpt2_a64
+          "$QEMU" build/gpt2_a64
 
       - name: Cross-build + run the smoke on aarch64
         run: |

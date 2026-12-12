@@ -21,6 +21,10 @@ SFT/diffusion training reference) and [tarka](https://github.com/MacCracken/tark
   read path for RAM-independent large corpora
 - Checkpoint-facing tokenizer state (vocab / merges / spans) the consumer
   serializes into its own checkpoint blob
+- **A pretrained GPT-2 vocabulary** (unreleased) — load GPT-2's 50,257 tokens and
+  50,000 merges from `vocab.json` / `merges.txt` or GGUF metadata, and encode / decode
+  with the same ids as HF's GPT-2 tokenizer. Its own bundle, `dist/akshara-gpt2.cyr`
+  ([ADR 0002](docs/adr/0002-pretrained-gpt2-vocabulary.md))
 
 ## Consuming it
 
@@ -41,15 +45,21 @@ paths call four hooks — `_putc` / `secure_read_file` / `read_stdin` /
 (`corpus_set` / `bpe_learn` / `tok_encode` / `decode_char`) needs only rosnet + stdlib.
 The full surface, error codes included, is in [`docs/api.md`](docs/api.md).
 
+The GPT-2 vocabulary is a separate profile: import `dist/akshara-gpt2.cyr` (alone — it
+shares nothing with `dist/akshara.cyr`) and declare the stdlib `unicode` leaf its
+`.deps` sidecar lists.
+
 ## Build
 
 ```sh
 cyrius deps                              # resolve stdlib + rosnet
 cyrius distlib                           # regenerate dist/akshara.cyr
+cyrius distlib gpt2                      # regenerate dist/akshara-gpt2.cyr
 cyrius build src/main.cyr build/akshara  # pure-path smoke (vocab / BPE / encode)
 ./build/akshara
-cyrius test                              # golden digests, 1.1.1 oracle, contract tests
+cyrius test                              # golden digests, 1.1.1 oracle, GPT-2 oracle, contracts
 CYRIUS_DCE=1 cyrius bench tests/akshara.bcyr
+CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr
 ```
 
 Every output is bit-identical across releases and across x86_64 / aarch64

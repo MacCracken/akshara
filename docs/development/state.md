@@ -5,6 +5,12 @@
 
 ## Version
 
+**Unreleased (2026-12-12)** — a pretrained GPT-2 vocabulary: `src/gpt2.cyr`, its own
+bundle `dist/akshara-gpt2.cyr`, ids equal to HF's GPT-2 tokenizer, tiktoken and
+`encoder.py` on a 2,059-case fixture ([ADR 0002](../adr/0002-pretrained-gpt2-vocabulary.md)).
+Additive: `dist/akshara.cyr` and every existing output are unchanged. Built and gated;
+**not cut** — the version number is the operator's to name.
+
 **1.3.1** (2026-11-09) — hardening. `stream_tok` checks every chunk it reads
 against the installed vocabulary and fails loud on an id outside it, closing
 [the issue](issues/2026-11-09-stream-tok-unchecked-ids.md) attn11's 1.15.2 audit
@@ -77,6 +83,11 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
   Its sidecar `dist/akshara.deps` lists only the compile-verified stdlib leaves
   the bundle needs (`io`, emitted as an `include` at the bundle top); consumers
   declare any other leaf they use.
+- `src/gpt2.cyr` (`[lib.gpt2]`, unreleased) — the pretrained GPT-2 vocabulary: byte
+  stand-ins, a validating two-slot loader, GPT-2's pre-tokenizer scanned by hand
+  (Unicode 17.0 categories through the stdlib `unicode` leaf), a heap BPE in HF's merge
+  order, decode. Shares no state with `tok.cyr`.
+- `dist/akshara-gpt2.cyr` — its bundle (`cyrius distlib gpt2`); `.deps` lists `unicode`.
 - `src/main.cyr` — pure-path smoke (byte vocab + BPE + encode round-trip),
   excluded from the bundle.
 
@@ -99,6 +110,13 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
   shard (P9). Mutation runs: suite and fuzzer each kill 42/42 non-equivalent
   injected bugs (1.3.0; 18 aimed at the rank encoder, 12 at the row cache) and
   11/11 in `stream_tok`'s vocabulary check (1.3.1).
+- `tests/gpt2.tcyr` — **163 assertions**, under 1 s on x86_64 and under qemu aarch64:
+  byte map, every load error and slot reuse, 43 pre-tokenizer cases from Python's
+  `regex`, the encode / decode contracts, the heap against a verbatim `encoder.py`
+  loop (1,500 seeded texts, six random tables), and the GPT-2 oracle
+  (`tests/fixtures/gpt2_v1.bin`, 2,059 cases; generators in `tests/oracle/`).
+  Mutation: 8/8 injected bugs caught (2026-12-12).
+- `tests/gpt2.bcyr` — 5 benchmarks (load, encode 4 KiB / 1 MiB / a 64 KiB piece, decode).
 - `tests/akshara.bcyr` — 8 hot-path benchmarks; history in `bench-history.csv`
   (`scripts/bench-history.sh`), summary in [`docs/benchmarks.md`](../benchmarks.md).
 - Shared helpers: `tests/corpora.cyr`, `tests/hooks.cyr`, `tests/props.cyr`.
@@ -112,7 +130,8 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
 
 Direct (declared in `cyrius.cyml`):
 
-- stdlib — string, fmt, alloc, io, vec, str, syscalls, assert, bench, math
+- stdlib — string, fmt, alloc, io, vec, str, syscalls, assert, bench, math, unicode
+  (`unicode` only for `src/gpt2.cyr`; the default bundle's `.deps` is still `io`)
 - [`rosnet`](https://github.com/MacCracken/rosnet) 1.4.1 — `t_alloc` / `t_zero`
   (the typed bump-allocator the vocab / packed store / BPE tables use)
 

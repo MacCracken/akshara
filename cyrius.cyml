@@ -24,8 +24,16 @@ output = "build/akshara"
 [lib]
 modules = ["src/tok.cyr"]
 
+# The pretrained GPT-2 vocabulary is a SEPARATE profile: `cyrius distlib gpt2` bundles
+# [lib.gpt2].modules into dist/akshara-gpt2.cyr. It needs the stdlib `unicode` leaf (Unicode
+# 17.0 general categories, ~300 KB of string data), which the default bundle's consumers
+# (attn11, tarka, tentib, prajna) must not pay for. It shares no state with tok.cyr, so a
+# consumer imports it alone and declares the leaves its .deps sidecar lists.
+[lib.gpt2]
+modules = ["src/gpt2.cyr"]
+
 [deps]
-stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "assert", "bench", "math"]
+stdlib = ["string", "fmt", "alloc", "io", "vec", "str", "syscalls", "assert", "bench", "math", "unicode"]
 
 # t_alloc / t_zero — the typed bump-allocator the vocab / packed store / BPE tables use.
 [deps.rosnet]
