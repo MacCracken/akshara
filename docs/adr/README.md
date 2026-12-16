@@ -21,3 +21,4 @@ Decisions about akshara — what we chose, the context, and the consequences we 
 
 - [0001 — Optimizations preserve every tokenizer output bit for bit](0001-optimizations-preserve-tokenizer-output.md) — Accepted, 2026-11-09
 - [0002 — A pretrained GPT-2 vocabulary, as an additive module with its own bundle](0002-pretrained-gpt2-vocabulary.md) — Accepted, 2026-12-12
+- [0003 — SmolLM2-style tokenizers: a digit split, and vocabularies with missing byte tokens](0003-smollm2-style-tokenizers.md) — Accepted, 2026-12-15

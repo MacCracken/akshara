@@ -13,6 +13,10 @@ HF route: `vocab.json` + `merges.txt` at the pinned revision. Import `dist/aksha
 declare the stdlib `unicode` leaf; `<|endoftext|>` is not parsed from text — append
 `gpt2_tok_id("<|endoftext|>", 13)` (50256) yourself.
 
+**Consumer side done (2026-12-12):** anukulana 1.6.2 wires akshara 1.3.2's GPT-2 profile and
+adds `gpt2-text`, a prompt → greedy continuation. Its `make text-gate` reproduces HF transformers'
+greedy continuations of four prompts id for id, through both the safetensors and GGUF doors.
+
 **Placement:** 1.3.2. As new, separate functions it is additive under ADR 0001: no existing output
 changes.
 **Discovered:** 2026-11-09, by anukulana's roadmap review. anukulana's roadmap said "wire akshara (the

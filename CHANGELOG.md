@@ -4,6 +4,54 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.3] - 2026-12-15
+
+SmolLM2's tokenizer, for anukulana's llama text path
+([the request](docs/development/issues/2026-12-15-anukulana-smollm2-tokenizer.md),
+[ADR 0003](docs/adr/0003-smollm2-style-tokenizers.md)). Two additive entries in the GPT-2 profile;
+nothing GPT-2 does changes, and `dist/akshara.cyr` is byte-identical.
+
+### Added
+
+- **`gpt2_tok_encode_digits(text, len, out, scratch)`**: `gpt2_tok_encode` with HF tokenizers'
+  `Digits` pre-tokenizer (`individual_digits: true`) first.
+  - **The split:** every numeric character (Unicode Nd, Nl or No: GPT-2's `\p{N}`, and Rust's
+    `char::is_numeric`, which HF's `Digits` tests) is a piece of its own.
+  - **Then GPT-2's pattern** runs within each run of other characters as a text of its own: no
+    piece crosses a cut, and the lookahead sees a cut as the end of the text.
+  - **A text with no numeric character** encodes exactly as `gpt2_tok_encode` encodes it.
+- **`gpt2_tok_load_partial(toks, n_tokens, merges, n_merges)`**: `gpt2_tok_load` for a
+  vocabulary missing some single-byte tokens (SmolLM2 has none for 21 bytes).
+  - **Such a byte** loads as id -1, and every encode entry drops it before the merges, as HF's
+    BPE does with no `unk_token` and no byte fallback.
+  - **The cost:** a text that holds one does not decode back to itself.
+  - **`gpt2_tok_load` stays strict (-4).** With all 256 byte tokens the two load the same table.
+
+### Changed
+
+- **One span encoder** (`_g2_encode_span`) runs under both encode entries. `gpt2_tok_encode` runs
+  the loop it ran through 1.3.2.
+
+### Tests
+
+- **`digits`, a new group in `tests/gpt2.tcyr` (+18, 181):** SmolLM2's vocabulary and merges and
+  2,077 cases from `tests/fixtures/smollm2_v1.bin`.
+  - **The fixture** is written by `tests/oracle/gen_smollm2_fixture.py` from a reference of the
+    pre-tokenizer's definition. HF tokenizers, running SmolLM2's own `tokenizer.json`, agrees on
+    all 2,058 valid-UTF-8 cases; 1,421 cases hold a numeric character.
+  - **Checked:**
+    - the strict loader refuses the vocabulary and the partial one takes 49,152 tokens;
+    - every case splits into the fixture's pieces and encodes to its ids;
+    - every case with no dropped byte decodes back to its text;
+    - with no numeric character, `gpt2_tok_encode_digits` equals `gpt2_tok_encode`.
+  - **Mutation:** skipping the digit split fails 26 cases' ids, and keeping a missing byte
+    fails 3.
+- **GPT-2 unchanged:** the 2,059-case oracle passes, and the encode bench is unchanged within
+  noise: 1.3.2's and 1.3.3's encoders built side by side in one session, min of 3, 1 MiB prose
+  127.9 → 128.6 ms, a 64 KiB single piece 23.2 → 23.4 ms. `bench-history.csv` has the 1.3.3
+  rows (`tests/gpt2.bcyr`).
+- `cyrius test`, fuzz, both suites under qemu-aarch64, fmt, lint, vet and doc pass.
+
 ## [1.3.2] - 2026-12-12
 
 Adds a pretrained GPT-2 vocabulary, closing

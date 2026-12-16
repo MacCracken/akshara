@@ -53,3 +53,8 @@ date,version,benchmark,time_ns
 2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_encode 1MiB prose",128930000
 2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_encode 64KiB one piece (a run of a)",23574000
 2026-12-12T18:42:01Z,1.3.2,"gpt2_tok_decode 1MiB prose",4878000
+2026-12-16T05:16:34Z,1.3.3,"gpt2_tok_load GPT-2 (50257 tokens, 50000 merges)",25235000
+2026-12-16T05:16:34Z,1.3.3,"gpt2_tok_encode 4KiB prose",486495
+2026-12-16T05:16:34Z,1.3.3,"gpt2_tok_encode 1MiB prose",123957000
+2026-12-16T05:16:34Z,1.3.3,"gpt2_tok_encode 64KiB one piece (a run of a)",22541000
+2026-12-16T05:16:34Z,1.3.3,"gpt2_tok_decode 1MiB prose",4604000

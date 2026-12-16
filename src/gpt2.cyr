@@ -256,7 +256,21 @@ fn _g2_stage(T, M, P): i64 {
 # parts around one space, or a part that is no token; -6 a merge whose result is no
 # token, that repeats an earlier pair, or that uses a token no byte or earlier merge
 # makes; -7 the allocator refused. A refusal leaves the installed vocabulary as it was.
-fn gpt2_tok_load(toks, n_tokens, merges, n_merges): i64 {
+fn gpt2_tok_load(toks, n_tokens, merges, n_merges): i64 { return _g2_load(toks, n_tokens, merges, n_merges, 0); }
+
+# gpt2_tok_load for a vocabulary that lacks a single-byte token for some bytes: SmolLM2's,
+# for one, has none for 21 (control bytes, never-valid UTF-8 bytes and two rare lead bytes).
+# Such a byte is no -4 here; every encode entry drops it before the merges, as HF
+# tokenizers' BPE does with no unk_token and no byte fallback (the bytes on either side
+# become neighbours and may merge), so a text holding one does not decode back to itself.
+# Every other check and return is gpt2_tok_load's. With a vocabulary that has all 256
+# byte tokens it installs exactly what gpt2_tok_load installs.
+fn gpt2_tok_load_partial(toks, n_tokens, merges, n_merges): i64 {
+    return _g2_load(toks, n_tokens, merges, n_merges, 1);
+}
+
+# The loader both entries share; partial = 1 lets a byte have no token (its id is -1).
+fn _g2_load(toks, n_tokens, merges, n_merges, partial): i64 {
     var T = n_tokens;
     var M = n_merges;
     if ((T < 256) || (T > GPT2_TOK_MAX_TOKENS())) { return 0 - 1; }
@@ -298,15 +312,15 @@ fn gpt2_tok_load(toks, n_tokens, merges, n_merges): i64 {
         id = id + 1;
     }
     _g2s(t, 2, used);
-    # Every byte must be a token of its own.
+    # Every byte must be a token of its own (but for gpt2_tok_load_partial, -1 when not).
     var byteid = _g2f(t, 6);
     var b = 0;
     while (b < 256) {
         store8(_g2_tmp, b);
         var bid = _g2_tok_find(t, _g2_tmp, 1);
-        if (bid < 0) { return 0 - 4; }
+        if ((bid < 0) && (partial == 0)) { return 0 - 4; }
         store64(byteid + b * 8, bid);
-        store64(made + bid * 8, 0 - 1);
+        if (bid >= 0) { store64(made + bid * 8, 0 - 1); }
         b = b + 1;
     }
     # The merges, in rank order.
@@ -615,21 +629,65 @@ fn gpt2_tok_encode(text, len, out, scratch): i64 {
     if ((len < 0) || (len > GPT2_TOK_ENC_MAX())) { return 0 - 2; }
     if (len == 0) { return 0; }
     if ((text == 0) || (out == 0) || (scratch == 0)) { return 0 - 2; }
-    var t = _g2_t;
+    return _g2_encode_span(_g2_t, text, len, out, scratch, len);
+}
+
+# Encode the span text[0, n) as a text of its own: GPT-2's pieces never reach past n, and
+# its pattern's lookahead sees the span's end as the end of the text. scratch is the
+# caller's, sized for cap >= n bytes (gpt2_tok_scratch_bytes(cap)). Returns the ids
+# written to out. gpt2_tok_encode runs it over the whole text (the loop it held through
+# 1.3.2, unchanged); gpt2_tok_encode_digits over each piece of its digit split.
+fn _g2_encode_span(t, text, n, out, scratch, cap): i64 {
     var byteid = _g2f(t, 6);
     var nx = scratch;
-    var pv = scratch + 8 * len;
-    var hp = scratch + 16 * len;
+    var pv = scratch + 8 * cap;
+    var hp = scratch + 16 * cap;
+    var o = 0;
+    var i = 0;
+    while (i < n) {
+        var j = _g2_piece_end(text, n, i);
+        var k = 0;
+        var m = 0;
+        while (k < j - i) {
+            var bid = load64(byteid + load8(text + i + k) * 8);
+            if (bid >= 0) { store64(out + (o + m) * 8, bid); m = m + 1; }   # -1: no token (partial)
+            k = k + 1;
+        }
+        if (m > 0) { o = o + _g2_bpe(t, out + o * 8, m, nx, pv, hp); }
+        i = j;
+    }
+    return o;
+}
+
+# gpt2_tok_encode with HF tokenizers' Digits pre-tokenizer (individual_digits = true)
+# before GPT-2's pattern: every numeric character (Unicode Nd, Nl or No, the class
+# GPT-2's \p{N} uses and Rust's char::is_numeric) is a piece of its own, and GPT-2's
+# pattern runs within each run of other characters as a text of its own. This is the
+# pre-tokenizer of SmolLM2 and the other tokenizers whose tokenizer.json reads
+#   Sequence [Digits { individual_digits: true }, ByteLevel { use_regex: true,
+#             add_prefix_space: false }]
+# with GPT-2-format vocab.json / merges.txt; load them with gpt2_tok_load as for GPT-2.
+# Same arguments, scratch and returns as gpt2_tok_encode. A text with no numeric
+# character encodes exactly as gpt2_tok_encode encodes it.
+fn gpt2_tok_encode_digits(text, len, out, scratch): i64 {
+    if (_g2_t == 0) { return 0 - 1; }
+    if ((len < 0) || (len > GPT2_TOK_ENC_MAX())) { return 0 - 2; }
+    if (len == 0) { return 0; }
+    if ((text == 0) || (out == 0) || (scratch == 0)) { return 0 - 2; }
+    var t = _g2_t;
     var o = 0;
     var i = 0;
     while (i < len) {
-        var j = _g2_piece_end(text, len, i);
-        var k = 0;
-        while (k < j - i) {
-            store64(out + (o + k) * 8, load64(byteid + load8(text + i + k) * 8));
-            k = k + 1;
+        var c = _g2_char(text, len, i);
+        var j = i + (c & 7);
+        if ((c >> 3) != _G2_N()) {
+            while (j < len) {
+                var c2 = _g2_char(text, len, j);
+                if ((c2 >> 3) == _G2_N()) { break; }
+                j = j + (c2 & 7);
+            }
         }
-        o = o + _g2_bpe(t, out + o * 8, j - i, nx, pv, hp);
+        o = o + _g2_encode_span(t, text + i, j - i, out + o * 8, scratch, len);
         i = j;
     }
     return o;

@@ -826,6 +826,167 @@ fn test_oracle(): i64 {
     return 0;
 }
 
+# ---- digits: SmolLM2's vocabulary and pre-tokenizer ---------------------------------------
+# tests/fixtures/smollm2_v1.bin (tests/oracle/gen_smollm2_fixture.py): SmolLM2's vocabulary and
+# merges and 2,077 cases whose pieces and ids come from a reference of its pre-tokenizer
+# (HF's Digits, individual, then GPT-2's pattern), which HF tokenizers matches on every
+# valid-UTF-8 case. Its vocabulary has no single-byte token for 21 bytes, so it loads only
+# through gpt2_tok_load_partial, and those bytes are dropped.
+
+# The pieces gpt2_tok_encode_digits splits text[0, tl) into, checked against the fixture's
+# lens (np of them). Returns 1 when they match.
+fn dg_pieces_ok(text, tl, lens, np): i64 {
+    var k = 0;
+    var i = 0;
+    while (i < tl) {
+        var c = _g2_char(text, tl, i);
+        var e = i + (c & 7);
+        if ((c >> 3) != _G2_N()) {
+            while (e < tl) {
+                var c2 = _g2_char(text, tl, e);
+                if ((c2 >> 3) == _G2_N()) { break; }
+                e = e + (c2 & 7);
+            }
+        }
+        var at = 0;
+        while (at < e - i) {
+            var j = _g2_piece_end(text + i, e - i, at);
+            if ((k >= np) || (j - at != or_u32(lens + 4 * k))) { return 0; }
+            at = j;
+            k = k + 1;
+        }
+        i = e;
+    }
+    if (k != np) { return 0; }
+    return 1;
+}
+
+# 1 when every byte of text[0, tl) has a single-byte token in the installed vocabulary.
+fn dg_all_bytes(text, tl): i64 {
+    var one[8];
+    var i = 0;
+    while (i < tl) {
+        store8(&one, load8(text + i));
+        if (gpt2_tok_id(&one, 1) < 0) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+fn test_digits(): i64 {
+    test_group("digits: SmolLM2 (HF Digits + GPT-2's pattern, missing bytes dropped) == HF tokenizers");
+    var lb[8];
+    var buf = file_read_whole_max("tests/fixtures/smollm2_v1.bin", 8388608, &lb);
+    assert_eq((buf != 0), 1, "the fixture reads (run from the repository root)");
+    if (buf == 0) { return 0; }
+    var size = load64(&lb);
+    assert_eq(memeq(buf, "AKGPT2F1", 8), 1, "fixture magic");
+    var pos = 8;
+    var T = or_u32(buf + pos);
+    pos = pos + 4;
+    var toks = alloc(16 * T);
+    var i = 0;
+    while (i < T) {
+        var l = or_u32(buf + pos);
+        store64(toks + i * 16, buf + pos + 4);
+        store64(toks + i * 16 + 8, l);
+        pos = pos + 4 + l;
+        i = i + 1;
+    }
+    var M = or_u32(buf + pos);
+    pos = pos + 4;
+    var merges = alloc(16 * M);
+    i = 0;
+    while (i < M) {
+        var ml = or_u32(buf + pos);
+        store64(merges + i * 16, buf + pos + 4);
+        store64(merges + i * 16 + 8, ml);
+        pos = pos + 4 + ml;
+        i = i + 1;
+    }
+    assert_eq(gpt2_tok_load(toks, T, merges, M), 0 - 4, "the strict loader refuses it: 21 bytes have no token");
+    assert_eq(gpt2_tok_load_partial(toks, T, merges, M), 49152, "the partial loader takes its 49,152 tokens");
+    assert_eq(gpt2_tok_nmerges(), 48900, "and its 48,900 merges");
+    assert_eq(gpt2_tok_id("<|endoftext|>", 13), 0, "<|endoftext|> is 0");
+    var b4[8];
+    store8(&b4, 4);
+    assert_eq(gpt2_tok_id(&b4, 1), 0 - 1, "byte 0x04 has no token");
+    var C = or_u32(buf + pos);
+    pos = pos + 4;
+    var out = alloc(8 * 65536);
+    var out2 = alloc(8 * 65536);
+    var scr = alloc(gpt2_tok_scratch_bytes(65536));
+    var back = alloc(65536);
+    var hfok = 0; var alone = 0; var lossy = 0; var nodig = 0;
+    var bad_split = 0; var bad_ids = 0; var bad_back = 0; var bad_same = 0; var big = 0;
+    var c = 0;
+    while (c < C) {
+        var flags = or_u32(buf + pos);
+        var tl = or_u32(buf + pos + 4);
+        var text = buf + pos + 8;
+        pos = pos + 8 + tl;
+        if (flags == 1) { hfok = hfok + 1; }
+        if (flags == 0) { alone = alone + 1; }
+        var np = or_u32(buf + pos);
+        var lens = buf + pos + 4;
+        pos = pos + 4 + 4 * np;
+        var ni = or_u32(buf + pos);
+        var want = buf + pos + 4;
+        pos = pos + 4 + 4 * ni;
+        if (tl > 65536) { big = big + 1; c = c + 1; continue; }
+        if (dg_pieces_ok(text, tl, lens, np) == 0) { bad_split = bad_split + 1; }
+        var n = gpt2_tok_encode_digits(text, tl, out, scr);
+        if (n != ni) {
+            bad_ids = bad_ids + 1;
+        } else {
+            var q = 0;
+            while (q < n) {
+                if (load64(out + q * 8) != or_u32(want + 4 * q)) { bad_ids = bad_ids + 1; break; }
+                q = q + 1;
+            }
+        }
+        if (dg_all_bytes(text, tl) == 1) {
+            var nb = gpt2_tok_decode(out, n, back, 65536);
+            if ((nb != tl) || (memeq(back, text, tl) != 1)) { bad_back = bad_back + 1; }
+        } else {
+            lossy = lossy + 1;
+        }
+        # with no numeric character, the digit split changes nothing
+        var hasn = 0;
+        var x = 0;
+        while (x < tl) {
+            var cx = _g2_char(text, tl, x);
+            if ((cx >> 3) == _G2_N()) { hasn = 1; }
+            x = x + (cx & 7);
+        }
+        if (hasn == 0) {
+            nodig = nodig + 1;
+            var n2 = gpt2_tok_encode(text, tl, out2, scr);
+            if (n2 != n) { bad_same = bad_same + 1; }
+            else {
+                var q2 = 0;
+                while (q2 < n) {
+                    if (load64(out2 + q2 * 8) != load64(out + q2 * 8)) { bad_same = bad_same + 1; break; }
+                    q2 = q2 + 1;
+                }
+            }
+        }
+        c = c + 1;
+    }
+    assert_eq(pos, size, "the fixture parses to its last byte");
+    assert_eq(C, 2077, "2,077 cases");
+    assert_eq(hfok, 2058, "2,058 where HF tokenizers agrees with the reference");
+    assert_eq(alone, 19, "19 the reference alone (not UTF-8, or holding an added token)");
+    assert_eq(big, 0, "no case past the test buffers");
+    assert_eq(bad_split, 0, "every case splits into the oracle's pieces");
+    assert_eq(bad_ids, 0, "every case encodes to the oracle's ids");
+    assert_eq(bad_back, 0, "every case with no dropped byte decodes back to its text");
+    assert_gt(lossy, 0, "some cases hold a byte with no token (dropped, as HF drops it)");
+    assert_gt(nodig, 0, "some cases hold no numeric character");
+    assert_eq(bad_same, 0, "with no numeric character, encode_digits == encode");
+    return 0;
+}
+
 # Run every group; exit with the failure count.
 fn main(): i64 {
     alloc_init();
@@ -836,6 +997,7 @@ fn main(): i64 {
     test_decode();
     test_heap();
     test_oracle();
+    test_digits();
     return assert_summary();
 }
 

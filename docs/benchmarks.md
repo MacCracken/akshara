@@ -145,6 +145,22 @@ the cost, and was not kept. From 1.3.1 the benchmark file has a
 `stream_tok sweep 1Mi u16` row, the streamed twin of the `gd_ld` sweep, so
 `bench-history.csv` tracks this path.
 
+## SmolLM2's tokenizer (1.3.3, recorded 2026-12-15)
+
+1.3.3 routes `gpt2_tok_encode` through the span encoder it now shares with
+`gpt2_tok_encode_digits`. To check that this costs nothing, 1.3.2's and 1.3.3's encoders
+were built side by side in one session and each was run three times
+(`CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr`):
+
+| Benchmark (min of 3) | 1.3.2 | 1.3.3 |
+|---|---:|---:|
+| `gpt2_tok_encode`, 1 MiB prose | 127.9 ms | 128.6 ms |
+| `gpt2_tok_encode`, 64 KiB single piece | 23.2 ms | 23.4 ms |
+| `gpt2_tok_decode`, 1 MiB prose (code unchanged) | 4.78 ms | 4.67 ms |
+
+The differences are within the runs' spread. The 1.3.3 rows in `bench-history.csv` come from
+a later session and are not comparable with 1.3.2's.
+
 ## The pretrained GPT-2 vocabulary (1.3.2, recorded 2026-12-12)
 
 `tests/gpt2.bcyr`, run as CI runs it (`CYRIUS_DCE=1 cyrius bench tests/gpt2.bcyr`) and

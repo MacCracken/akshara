@@ -5,6 +5,14 @@
 
 ## Version
 
+**1.3.3** (2026-12-15) — SmolLM2's tokenizer, closing
+[anukulana's request](issues/2026-12-15-anukulana-smollm2-tokenizer.md): two additive entries in
+the GPT-2 profile, `gpt2_tok_encode_digits` (HF's individual-digit split before GPT-2's
+pattern) and `gpt2_tok_load_partial` (a vocabulary missing some byte tokens, which encode
+drops as HF does), on a 2,077-case fixture HF tokenizers matches
+([ADR 0003](../adr/0003-smollm2-style-tokenizers.md)). Nothing GPT-2 does changes;
+`dist/akshara.cyr` is unchanged apart from its version header.
+
 **1.3.2** (2026-12-12) — a pretrained GPT-2 vocabulary, closing
 [anukulana's request](issues/2026-11-09-anukulana-gpt2-pretrained-vocabulary.md): `src/gpt2.cyr`,
 its own bundle `dist/akshara-gpt2.cyr`, ids equal to HF's GPT-2 tokenizer, tiktoken and
@@ -87,7 +95,8 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
 - `src/gpt2.cyr` (`[lib.gpt2]`, since 1.3.2) — the pretrained GPT-2 vocabulary: byte
   stand-ins, a validating two-slot loader, GPT-2's pre-tokenizer scanned by hand
   (Unicode 17.0 categories through the stdlib `unicode` leaf), a heap BPE in HF's merge
-  order, decode. Shares no state with `tok.cyr`.
+  order, decode. Shares no state with `tok.cyr`. Since 1.3.3 also SmolLM2's digit split and
+  a partial-vocabulary loader, over one shared span encoder.
 - `dist/akshara-gpt2.cyr` — its bundle (`cyrius distlib gpt2`); `.deps` lists `unicode`.
 - `src/main.cyr` — pure-path smoke (byte vocab + BPE + encode round-trip),
   excluded from the bundle.
@@ -111,12 +120,15 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
   shard (P9). Mutation runs: suite and fuzzer each kill 42/42 non-equivalent
   injected bugs (1.3.0; 18 aimed at the rank encoder, 12 at the row cache) and
   11/11 in `stream_tok`'s vocabulary check (1.3.1).
-- `tests/gpt2.tcyr` — **163 assertions**, under 1 s on x86_64 and under qemu aarch64:
+- `tests/gpt2.tcyr` — **181 assertions**, a few seconds on x86_64 and under qemu aarch64:
   byte map, every load error and slot reuse, 43 pre-tokenizer cases from Python's
   `regex`, the encode / decode contracts, the heap against a verbatim `encoder.py`
   loop (1,500 seeded texts, six random tables), and the GPT-2 oracle
   (`tests/fixtures/gpt2_v1.bin`, 2,059 cases; generators in `tests/oracle/`).
-  Mutation: 8/8 injected bugs caught (2026-12-12).
+  Mutation: 8/8 injected bugs caught (2026-12-12). Since 1.3.3 the `digits` group: SmolLM2's
+  vocabulary and 2,077 cases (`tests/fixtures/smollm2_v1.bin`), whose pieces and ids HF
+  tokenizers matches on every valid-UTF-8 case; skipping the digit split fails 26 cases, and
+  keeping a missing byte 3.
 - `tests/gpt2.bcyr` — 5 benchmarks (load, encode 4 KiB / 1 MiB / a 64 KiB piece, decode).
 - `tests/akshara.bcyr` — 8 hot-path benchmarks; history in `bench-history.csv`
   (`scripts/bench-history.sh`), summary in [`docs/benchmarks.md`](../benchmarks.md).

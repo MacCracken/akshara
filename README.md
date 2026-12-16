@@ -24,7 +24,9 @@ SFT/diffusion training reference) and [tarka](https://github.com/MacCracken/tark
 - **A pretrained GPT-2 vocabulary** (since 1.3.2) — load GPT-2's 50,257 tokens and
   50,000 merges from `vocab.json` / `merges.txt` or GGUF metadata, and encode / decode
   with the same ids as HF's GPT-2 tokenizer. Its own bundle, `dist/akshara-gpt2.cyr`
-  ([ADR 0002](docs/adr/0002-pretrained-gpt2-vocabulary.md))
+  ([ADR 0002](docs/adr/0002-pretrained-gpt2-vocabulary.md)). Since 1.3.3 it also runs
+  SmolLM2-style tokenizers: digits split one by one before GPT-2's pattern, and a
+  vocabulary missing some byte tokens ([ADR 0003](docs/adr/0003-smollm2-style-tokenizers.md))
 
 ## Consuming it
 
@@ -33,7 +35,7 @@ SFT/diffusion training reference) and [tarka](https://github.com/MacCracken/tark
 ```toml
 [deps.akshara]
 git = "https://github.com/MacCracken/akshara"
-tag = "1.3.2"
+tag = "1.3.3"
 modules = ["dist/akshara.cyr"]
 ```
 
