@@ -4,6 +4,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.3.4] - 2026-12-21
+
+### Changed
+
+- **Toolchain: cyrius `6.7.18` → `6.7.24`**, the last 6.7.x release. `lib/` is the full 6.7.24 snapshot plus rosnet and tyche and `cyrius.lock` is regenerated.
+  No source change; the suites, the GPT-2 and SmolLM2 oracles and the fuzz harness pass on x86_64 and
+  aarch64.
+- **`dist/akshara-gpt2.cyr` requires four more stdlib files**, which cyrius 6.7.23 split out of its
+  Unicode module: `unicode/_cased_data`, `unicode/_properties_data`, `unicode/properties` and
+  `unicode/utf8`. Its code is unchanged. ⚠ The regenerated bundle needs a pin of 6.7.23 or later.
+  `dist/akshara.cyr` differs only in its version line.
+
 ## [1.3.3] - 2026-12-15
 
 SmolLM2's tokenizer, for anukulana's llama text path

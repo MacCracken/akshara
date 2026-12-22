@@ -5,6 +5,10 @@
 
 ## Version
 
+**1.3.4** (2026-12-21) — toolchain bump to cyrius 6.7.24, no source change. The regenerated
+`dist/akshara-gpt2.cyr` includes four more stdlib Unicode files and needs a pin of 6.7.23 or later;
+`dist/akshara.cyr` is unchanged apart from its version header.
+
 **1.3.3** (2026-12-15) — SmolLM2's tokenizer, closing
 [anukulana's request](issues/2026-12-15-anukulana-smollm2-tokenizer.md): two additive entries in
 the GPT-2 profile, `gpt2_tok_encode_digits` (HF's individual-digit split before GPT-2's
@@ -74,7 +78,9 @@ streams shards; its `shard_open` installs the tokenizer before streaming, as
 
 ## Toolchain
 
-- **Cyrius pin**: `6.7.18` (in `cyrius.cyml [package].cyrius`)
+- **Cyrius pin**: `6.7.24` (in `cyrius.cyml [package].cyrius`)
+
+**Pin bumped to `6.7.24` 2026-12-21** (1.3.4): `lib/` is the 124-file snapshot plus rosnet and tyche, and the regenerated `dist/akshara-gpt2.cyr` needs a pin of 6.7.23 or later.
 
 **Pin bumped to `6.7.18` 2026-11-09** (6.6.2 → 6.6.20 → 6.7.9 → 6.7.18 the same day). `cyrius lib sync --full` re-vendored the whole version-matched stdlib snapshot (113 files) and `cyrius.lock` was regenerated from scratch; suite re-verified green at the new pin, smoke green on x86_64 and aarch64 (qemu), and a 2,192-value tokenizer dump is byte-identical to 6.6.20 and 6.7.9 on both. From 6.7.18 a moved pin is refused until `lib/` is re-synced, so the pin, `lib/` and `cyrius.lock` must land in one commit. Run the suite with bare `cyrius test` (`cyrius tests` is deprecated from 6.7.6, removed in 6.7.12).
 
